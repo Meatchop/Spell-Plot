@@ -1,0 +1,7 @@
+<Bindings>
+    <Binding name="SPELLPLOT_TOGGLE" category="SpellPlot">
+        if SpellPlot_Toggle then
+            SpellPlot_Toggle()
+        end
+    </Binding>
+</Bindings>

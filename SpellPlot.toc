@@ -1,0 +1,29 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: SpellPlot
+## Notes: Standalone spell throughput vs. resource efficiency graph for WoW Forever.
+## Author: Meatchop
+## Version: @project-version@
+## X-Curse-Project-ID: 1923789
+## IconTexture: Interface\Icons\Spell_Arcane_MindMastery
+## AddonCompartmentFunc: SpellPlot_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: SpellPlot_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: SpellPlot_OnAddonCompartmentLeave
+## SavedVariablesPerCharacter: SpellPlotDB
+
+config.lua
+state.lua
+engine.lua
+data\druid.lua
+data\priest.lua
+data\mage.lua
+data\warlock.lua
+data\shaman.lua
+data\paladin.lua
+data\warrior.lua
+data\rogue.lua
+data\hunter.lua
+data.lua
+plot.lua
+ui.lua
+core.lua

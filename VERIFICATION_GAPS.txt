@@ -1,0 +1,331 @@
+SpellPlot — WoW Forever (16001 / Camelot) Verification & Knowledge-Gap Tracker
+===============================================================================
+Updated: 2026-12-31
+
+Audit-Trail Convention:
+  Every confirmed mechanic cites its exact evidence source:
+    [Log: <filename> | <Player> | <sample & obs vs pred>]
+    [WCL: <url> | <Player> | <fight, sample & obs vs pred>]
+    [Probe: /sprobe | <Player> | <date>]
+    [User: direct guild/in-game confirmation]
+    [DBC: Forever 1.60.1.71619 client dump]
+
+-------------------------------------------------------------------------------
+1. CONFIRMED GLOBAL MECHANICS (Empirically Verified on Live 1.60.1 Logs)
+-------------------------------------------------------------------------------
+[OK] Core formula: avg_hit = (base_mid + per_lvl * lvl_gain + SP * coef) * prod(1 + mod_i)
+     [Log: self-heal & balance logs | Zambezi]
+[OK] Multiplicative stacking: distinct talent & form damage/healing % mods stack multiplicatively.
+     [Probe: /sprobe | Zambezi, Ripping, Death; Log: WoWCombatLog-122926_194222.txt | Phenom, Thornea]
+[OK] Healing downranking: full +Healing while (player_lvl - rank.lvl_max) <= 12;
+     -5% per level beyond 12, 10% floor.
+     [Log: self-heal verification across 33 Resto Druid ranks | Zambezi;
+      WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=44&type=healing&source=12 | Botc Foreva (Heal R4 0.55x, Lesser Heal R1 0.10x)]
+[OK] Damage downranking: NONE (0% penalty; verified down to Mind Blast R1 lvl 10, Mind Flay R1 lvl 20,
+     and Serpent Sting R1 lvl 4).
+     [Probe: /sprobe | Ripping; Log: WoWCombatLog-123026_131015.txt | Death (Serpent Sting R1 n=182)]
+[OK] Periodic & channeled crits: DoTs, HoTs, and channels can crit and inherit crit-damage
+     talents (Vengeance 2.00x, Shadowform 2.00x, Feral bleeds 2.00x, Mortal Shots 2.30x on Serpent Sting,
+     Impale 2.20x on Rend; Deep Wounds never crits 0/77).
+     [Log: Zambezi; WoWCombatLog-122926_194222.txt | Thornea; WoWCombatLog-123026_131015.txt | Death, Konsul;
+      WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=20 | Jagdpanzer Abrams]
+[OK] Channels: tick at fixed unhasted intervals (Tranquility 2s, Hurricane 1s, Wrack 1s, Penance 1s); not shortened by haste.
+     [Log: Zambezi; WoWCombatLog-122926_194222.txt | Phenom;
+      WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=36&type=healing&source=12 | Botc Foreva]
+[OK] Spell haste: stacks multiplicatively (e.g. Nature's Grace * Might of Stormwind); does NOT cut SP coef.
+     [Probe & Log: Zambezi]
+[OK] 12.x spell roll variance: +/- var/2 applied symmetrically to total (base + SP), leaving expected mean unchanged.
+     [Log: Zambezi]
+[OK] Feral Cat/Bear paw scaling: equipped weapon DPS scaled to 1.0s (Cat) / 2.5s (Bear) paw speed + AP/14.
+     [Probe & Log: Zambezi; WoWCombatLog-123026_131015.txt | Konsul]
+[OK] Feral bleeds: dynamic AP per tick (no snapshotting); Rake direct hit ignores armor (bleed).
+     [Probe & Log: Zambezi]
+[OK] No Tree of Life form on Forever (SoD leftover removed); other SoD leftovers filtered via obtainability checks.
+     [User & DBC: Forever 1.60.1.71619]
+
+-------------------------------------------------------------------------------
+2. PER-CLASS VERIFIED MECHANICS (WITH AUDIT TRAIL) & REMAINING GAPS
+-------------------------------------------------------------------------------
+
+[DRUID] — Implemented (data/druid.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Restoration:  33 ranks, Bloom flat 100% Spirit (ignores downrank & mods), Tranquility Genesis-only.
+                  [Log & Probe: Zambezi | 2026-12-31]
+  - Balance:      Wrath, Starfire, Moonfire, Insect Swarm, Hurricane, Eclipse, Vengeance, Nature's Grace.
+                  [Log & Probe: Zambezi | 2026-12-31]
+  - Feral (Cat):  1.0s paw (65.67 obs vs 65.69 pred, n=32), Claw R2 ((paw+flat)*1.4), Rake (direct ignores armor,
+                  DoT ~0.065 * AP), Rip 1/4/5-CP ({0.0114, 0.0228, 0.0341, 0.0455, 0.0455} AP/tick).
+                  [Log & Probe: Zambezi | 2026-12-31]
+  - Ferocious Bite ([22829]): FIXED in data/druid.lua: DOES NOT ignore armor (36.6% armor DR on Onyxia F44
+                  matching Melee/Claw; removed ignores_armor = true). 0.03 * CP * AP confirmed: F44 Onyxia
+                  5-CP unmit avg 1398.0 (1377..1410, n=6) vs 1397.2 pred at ~1450 AP * 1.10 Naturalist *
+                  1.15 Rend & Tear; 4-CP 1152 vs 1139.8 pred; 2-CP 602/654 vs 624.9 pred; 2.20x Natural Instinct crit.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=44&type=damage-done&source=25 | Owl Bee (also F40 & F37)]
+  - Feral (Bear): Dire Bear 2.50s paw (+180 AP, 165.0 obs vs 160.6 pred) & Maul R3 (196.5 obs vs 201.3 pred,
+                  2.00x crit, flat +37 * 1.10 = +40.7).
+                  [Log & Probe: Zambezi | 2026-12-31]
+  - Lacerate:     FIXED in data/druid.lua: direct hit [414647] deals 20% Bear paw weapon dmg per resulting stack
+                  (1..5x -> 20%..100% paw), mitigated by armor (amt/raw = 0.637), receives Rend and Tear (+12% at 4/4)
+                  once target is bleeding (ratio to Bear white 318.1: st_before 0..5 = 0.201, 0.445, 0.657, 0.896,
+                  1.107, 1.119 vs pred 0.200, 0.448, 0.672, 0.896, 1.120, 1.120; n=82 norm).
+                  Periodic bleed [1235827] = 20/40/60/80/100 raw/tick across 1..5 stacks, ignores armor, 2.0x crit,
+                  0 AP scaling (identical w/ vs w/o Trueshot Aura +100 AP; n=59 norm / 41 crit).
+                  [Log: WoWCombatLog-123026_131015.txt | Konsul]
+  Remaining gaps:
+  * None major.
+
+[PRIEST] — Implemented (data/priest.lua)
+  Verified:
+  - Shadow Tooltips & Costs: 19/19 verified (Mind Blast R1-R9, Mind Flay R1-R6, SW:Death R4, SW:Pain R8,
+                  Devouring Plague R6, Starshards R7, PW:Shield R10). Shadowform = +10% Shadow dmg, -50% Shadow
+                  mana cost. PW:Shield scales off +Heal (0.10 coef), not Holy SP (also verified F44: 1177 obs vs 1177.0 pred).
+                  [Probe: /sprobe | Ripping | 2026-12-31;
+                   WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=44&type=healing&source=12 | Botc Foreva]
+  - Improved Mind Flay (2/2, +35%/tick): MULTIPLICATIVE ramp (1.00 / 1.35 / 1.8225) confirmed (266 -> 359 -> 485 raw;
+                  tick2/tick1 med = 1.3480, n=271; tick3/tick1 med = 1.8220, n=214). Matches data/priest.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Thornea]
+  - Shadowform 2.00x DoT/Channel Crits: confirmed on Mind Flay tick 1 (558.8/285.3 = 1.96x, n=372/43),
+                  SW:Pain (539.7/275.2 = 1.96x, n=1020/127), Devouring Plague (414.3/213.5 = 1.94x, n=455/45).
+                  [Log: WoWCombatLog-122926_194222.txt | Thornea]
+  - Prayer of Mending ([1240849] aura / [1313381] heal): max 5 bounces confirmed (98 casts hit 5 bounces, 0 hit 6),
+                  1.50x crit (1258.5/826.8 = 1.522x, n=498/223), R3 0.429 coef * Spiritual Healing 3/3 (+10%)
+                  gives 850.7 pred vs 844 obs med (max 913) at +Heal ~= 840 (solved from FH/GH/PoH/Renew).
+                  [Log: WoWCombatLog-122926_194222.txt | Smitty]
+  - Penance Heal ([1316991], R4): 3 ticks at 1.00s intervals, 0.1900/tick coef (0.570 total), Twin Disciplines 5/5 (+5%)
+                  confirmed: F44 (+Heal = 634 solved from Renew R9/R7, GH R2, FH R7, Heal R4, PW:S R10, LH R1) gives
+                  obs 1019.0 (n=46) -> (1019.0/1.05 - 850)/634 = 0.19003; F36 (+Heal = 670) gives obs 1026.2 (n=52)
+                  -> 0.19005; crits 1.50x (1528.6 / 1539.3) and procs Divine Aegis. Matches data/priest.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=44&type=healing&source=12 | Botc Foreva (also F36 & F3)]
+  - Divine Aegis ([431624], 3/3 = 15%): 20/20 EXACT floor(0.15 * total_raw_crit_heal) across Penance, Heal, Greater Heal,
+                  and PoH crits (scales off raw heal incl. overheal, NO double-dip on healing mods, 12s duration);
+                  0/8 procs on Renew HoT crits. Matches data/priest.lua (on_crit_bonus_pct + triggers_on_crit_bonus=false on Renew).
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=36&type=healing&source=12 | Botc Foreva (also F3)]
+  - Penance Damage ([1316993], R4): 3 ticks at ~1.0s intervals, 0.1900/tick coef (0.570 total), 1.50x crit, and
+                  multiplicative Twin Disciplines (1.05) * Searing Light (1.05) * Power in Light (1.10) = 1.21275
+                  confirmed across 23 ticks in 9 boss kills: F92/F101 (Holy SP = 735 solved from Smite 809.8/820.6,
+                  Holy Fire direct 817/837 & DoT 54/55) -> (92 + 735*0.190)*1.21275 = 280.9 pred vs 281.0 obs (6/6);
+                  F140/F151 (+35 SP GAE) -> +8.06 pred vs +8.0 obs (289.0, 6/6). Matches data/priest.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/YaFMBAL2fnVg9T4G?fight=92&type=damage-done&source=10 | Aev Paragon (also F101/F110/F140/F151)]
+  Remaining gaps:
+  * Contingency Plan (1277462): verify direct absorb (coef=0) + HoT (coef=0.20) scaling.
+
+[MAGE] — Implemented (data/mage.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Core DBC spells (Fireball, Frostbolt, Scorch, Arcane Missiles, Blizzard, CoC, Flamestrike, AE): high confidence.
+  - Ignite ([412545], 5/5 = 40%): NO double-dip (1x) confirmed across n=91 isolated crits; ticks at +2s and +4s
+                  (without target debuffs: 220/1137 = 0.1935 ~= 0.20/1.03 Arcane Instability; with debuffs:
+                  tick/crit = 0.1833 ~= 0.20/1.091 on Fire Blast & Pyroblast). Matches data/mage.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Doglover]
+  - Arcane Wrath ([1326082]): ~5% max-mana -> bonus SP confirmed (ab_st=0 raw med 1316 / avg 1346, n=35 vs
+                  1041 pred w/o mana scaling and ~1387-1402 pred w/ +350 SP = 5% of 7008 maxMana at SP ~= 474).
+                  [Log: WoWCombatLog-122926_194222.txt | Doglover]
+  - Arcane Blast ([1239700]): ~0.429 SP coef & +5%/stack Arcane dmg ramp confirmed (n=229 norm: st=1..4 avg raw
+                  464.0 -> 480.6 -> 512.9 -> 536.5; Arcane Missiles 305 -> 318 -> 331 -> 343 across st=0..3).
+                  [Log: WoWCombatLog-122926_194222.txt | Doglover]
+  - Ice Lance ([1240047]): 4.00x (+300%) frozen multiplier (unfrozen 209 vs frozen 836-847, n=18 norm / 49 crit)
+                  & ~0.115 SP coef confirmed (w/o Frigid Power: (148.6 + 0.115*314)*4 = 739 pred vs 748 obs
+                  at SP ~= 314 solved from Frostbolt R1/R10). Matches data/mage.lua.
+                  [Log: WoWCombatLog-123026_131015.txt | Edurn]
+  - Frostfire Bolt ([1237312]): 0.857 direct coef (n=9, raw 503-532, med 529 vs 534 pred w/ Frigid Power) &
+                  0.00 DoT SP coef confirmed (n=8, raw 14 on 7/8 ticks = base 13 * ~1.1). Matches data/mage.lua.
+                  [Log: WoWCombatLog-123026_131015.txt | Edurn]
+  Remaining gaps:
+  * None major.
+
+[WARLOCK] — Implemented (data/warlock.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Core Affliction & Destruction Spells: Shadow Bolt (0.857), Corruption (0.200/t), Siphon Life (0.050/t),
+                  Bane of Doom (4.000), Immolate (0.200 direct w/ Imp Imm 5/5 +50%, 0.130/t periodic), Searing Pain
+                  (0.429 w/ Decimation +6%), Soul Fire (1.000), Rain of Fire (0.083), Emberstorm 3/3 (+10%), and
+                  Ruin 5/5 (2.00x crit incl. Immolate DoT 435.9/217.9 = 2.000x n=284 & RoF 792/396 = 2.000x n=19)
+                  all matched within ~1% across 7 boss kills.
+                  [WCL: https://forever.warcraftlogs.com/reports/kn1W3dryL4QBzbaA?fight=7&type=damage-done&source=5 | Madam Jangali (also F12/F23/F32/F45)]
+  - Wrack ([1316697]): 6 ticks/cast confirmed (max full-duration ticks = 6 across 54 + 31 full casts) &
+                  0.2002/tick SP coef confirmed (cross-player delta SP = 255.5 between 750 SP & 495 SP gives
+                  265.8 pred vs 265 obs on Phenom and 202 obs on Dot-Enjoyer; <1 dmg error). Matches data/warlock.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Phenom; WoWCombatLog-123026_131015.txt | Dot-Enjoyer]
+  - Soul Siphon (17804, 3/3): +4/8/12% additive per Affliction DoT (capped at 3 -> +36% at 3/3), multiplicative
+                  with Shadow Mastery & Demonic Sacrifice (Dot-Enjoyer n=328: 202 -> 227 (+12.4%) -> 251 (+24.3%)
+                  -> 275 (+36.1%); Phenom n=751: 265 -> 297 (+12%) -> 329 (+24%) -> 361 (+36%)).
+                  [Log: WoWCombatLog-122926_194222.txt | Phenom; WoWCombatLog-123026_131015.txt | Dot-Enjoyer]
+  - Demonic Sacrifice, Master Demonologist & Soul Link live aura IDs:
+                  * [18789] ("Burning Shadow"): +15% Shadow dmg ONLY (0% Fire).
+                    [Log: WoWCombatLog-122926_194222.txt | Phenom;
+                     WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=39&type=damage-done&source=10 | Dot Enjoyer (also F6)]
+                  * [18791] ("Touch of Fire"): +15% Fire dmg ONLY (0% Shadow); also confirmed stacking multiplicatively
+                    with Imp Master Demonologist [23759] when Imp is re-summoned after pre-pull sacrifice.
+                    [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=37&type=damage-done&source=10 | Dot Enjoyer;
+                     WCL: https://forever.warcraftlogs.com/reports/kn1W3dryL4QBzbaA?fight=23&type=damage-done&source=5 | Madam Jangali]
+                  * [18790] ("Fel Stamina") confirmed live. [Log: WoWCombatLog-123026_131015.txt | Dot-Enjoyer]
+                  * [23759] ("Master Demonologist" Imp): confirmed live player aura ID (+2/4/6/8/10% Fire dmg;
+                    Succubus [23761] +2/4/6/8/10% Shadow confirmed in Forever DBC node 105891).
+                    [WCL: https://forever.warcraftlogs.com/reports/kn1W3dryL4QBzbaA?fight=45&type=damage-done&source=5 | Madam Jangali (also F23/F42)]
+                  * [25228] ("Soul Link"): ADDED to data/warlock.lua: +5% all damage confirmed live on F45 charm drop
+                    (t=145.867 removebuff 25228 dropped live Bane of Agony amt 187 -> 177 = 1.056x at fixed unmit 169;
+                    simultaneous 5-spell Fire fit M_fire = 1.10*1.15*1.10*1.05 = 1.46 & BoD/Corruption Shadow fit = 1.05).
+                    [WCL: https://forever.warcraftlogs.com/reports/kn1W3dryL4QBzbaA?fight=45&type=damage-done&source=5 | Madam Jangali]
+  - Demonic Brand ([1293695] passive / [1293696] 6-stack debuff / [1293698] pet Fire proc): decoded across 268 procs
+                  in 7 boss kills: Searing Pain applies up to 6 charges, each Imp Firebolt consumes 1 charge for a pet
+                  Fire hit (~0.095-0.100 dmg per Warlock SP, base ~79 w/ Unholy Power 5/5, 1.501x pet crit at 17.54%,
+                  no Ruin, no MD). Appropriately kept in omitted_notes as a pet-attack-speed proc.
+                  [WCL: https://forever.warcraftlogs.com/reports/kn1W3dryL4QBzbaA?fight=7&type=damage-done&source=5 | Madam Jangali (7-kill agg, n=268)]
+  Remaining gaps:
+  * None major.
+
+[SHAMAN] — Implemented (data/shaman.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Core Resto/Ele DBC spells (HW R8/R9 w/ Healing Way 3/3 +25% & Purification 5/5 +10% matched to <0.9% on F44).
+  - Riptide ([1239243]): FIXED in data/shaman.lua: ZERO direct heal component — purely 6 HoT ticks over 18s
+                  (3.0s interval; 34 casts -> 203 ticks F36, 34 casts -> 193 ticks F44), 0.200/tick coef (1.200 total),
+                  1.50x crit (317.5 norm n=142 / 476.2 crit n=51 vs (161 + 638*0.200)*1.10 = 317.46 pred at +Heal = 638).
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=44&type=healing&source=13 | Ticklmy Totems (also F36)]
+  - Chain Heal ([10622] R2 / [10623] R3): EXACT 0.50x hop falloff (1.00 / 0.50 / 0.25) confirmed across all 9
+                  three-hop casts in F36 & F44; PLUS +50% healing across ALL 3 hops when cast on a Riptide target
+                  WITHOUT consuming Riptide (F44 CH R2 pred (349+638*0.714)*1.10*1.50 = 1327.5 vs obs 1326 -> 669 -> 339).
+                  Added [Riptide] variant to Shaman.variants in data/shaman.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=36&type=healing&source=13 | Ticklmy Totems (also F44)]
+  - Chain Lightning ([10605]): 0.70 jump falloff (1.00 / 0.70 / 0.49) confirmed across 9 clean multi-target bursts
+                  (e.g. 659/456/327 = 1.00/0.692/0.496; 649/454/326 = 1.00/0.700/0.502). Matches data/shaman.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Zot]
+  - Fire Nova ([408428] R5 dmg): 0.143 SP coef (n=171, raw 251-288 med 266 vs 274 pred at SP ~= 175 solved from
+                  Flame Shock & Earth Shock) & uncapped AoE (52 bursts, hit up to 14 targets). Matches data/shaman.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Zot]
+  Remaining gaps:
+  * Weapon imbues (Windfury, Flametongue, Frostbrand): PPMs unconfirmed (omitted from static single-spell graph).
+
+[PALADIN] — Implemented (data/paladin.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Holy Heals & Light's Vigil ([1311596]): Light's Vigil 0.143 coef, 5-target party heal, zero falloff, and NO Healing
+                  Light (+12%) bonus confirmed simultaneously with FoL R6, Holy Shock R4, and Holy Light R8 at +Heal = 800
+                  (pred vs obs: FoL 729.6 vs 730.2/728.3; HS 1244.5 vs 1224/1233; HL 2031.9 vs 2057; LV3 no-HL 818.4 vs
+                  820.2 F92 / 815.7 BD n=124 [w/ HL would be 916.6]). Matches data/paladin.lua.
+                  [User: direct confirmation; WCL: https://forever.warcraftlogs.com/reports/YaFMBAL2fnVg9T4G?fight=92&type=healing&source=1 | Albert Draikh (also F151 & BD/Hyjal agg)]
+  - Holy Power ([5923], 5/5 = +50% crit heal bonus -> 1.750x): EXACT 1.750x crit multiplier confirmed across all Holy
+                  heals: Lay on Hands (13503/7716 = 1.7500x), Light's Vigil (1427.2/815.7 = 1.7497x, n=164), FoL & HS
+                  (~1.75x). Matches data/paladin.lua (holy_power_crit_mod = 105321).
+                  [WCL: https://forever.warcraftlogs.com/reports/YaFMBAL2fnVg9T4G?fight=151&type=healing&source=1 | Albert Draikh (20-boss agg, >1800 heals)]
+  - Boundless Light ([1328550], 2/2 = +30% Holy Shock heal crit on non-Oath targets): confirmed across 20 boss kills
+                  (excluding Divine Favor): Holy Shock crit = 52.75% (n=218) vs FoL 32.32% (n=953), HL 29.13% (n=103),
+                  LV 26.56% (n=546) -> +20% to +26% effective lift across mixed non-Oath/Oath targets; 100% passive aura
+                  with no separate heal/absorb spell ID. Matches Paladin.variants boundless_light in data/paladin.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/YaFMBAL2fnVg9T4G?fight=151&type=healing&source=1 | Albert Draikh (20-boss agg)]
+  - Prot/Ret:     Seal of Fury dmg & absorb share scaling; Swift Judgement (= Judgement) & Templar's Bulwark
+                  (= % max HP) have 0 direct SP coef; SotC per-hit dmg penalty active (intentionally omitted
+                  from static single-spell graph).
+                  [User: direct in-game confirmation | 2026-12-31]
+  - Holy Strike ([10333]): ignores armor (amt 197.7 > raw 184.0, n=267), 2.00x melee crit (393.4/197.7 = 1.990x,
+                  n=48), 50% MH weapon + flat (81..105) * 1.20 Imp Holy Strike (pred ~184 vs obs med 183).
+                  Matches data/paladin.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Bobby]
+  Remaining gaps:
+  * None major.
+
+[WARRIOR] — Implemented (data/warrior.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Bloodthirst ([23894]) & Heroic Strike ([11567]): Bloodthirst = 48 + 0.45 * AP confirmed to 0.1 dmg
+                  (652 no Crus -> 751 w/ Crusader +220 AP = +99.0 = 0.45 * 220; AP = 1342.2 -> HS R8 pred 503.3 vs obs 509).
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=3 | Frank Zetank]
+  - Mortal Strike ([21553]): flat (+160) IS added BEFORE 1.5x multiplier ((wpn_norm + flat) * 1.5 * mods):
+                  combined F3+F15+F30 no-Crusader n=13 mean = 1131.2 (max 1218) vs pred 1107-1122 (range 1014-1215)
+                  at AP ~1250-1290; flat-after-1.5x max possible roll is 1115 (ruled out by 10/13 hits); 2.20x Impale crit.
+                  Matches data/warrior.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=20 | Jagdpanzer Abrams (also F15 & F30)]
+  - Slam ([1310200]): 100% unnormalized MH weapon + flat (+87) * mods confirmed: F3+F15 no-Crus n=9 avg 699.4
+                  vs 707.9 pred; w/ Crusader n=6 avg 757.0 vs 771.2 pred; 2.20x Impale crit. Matches data/warrior.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=20 | Jagdpanzer Abrams (also F15)]
+  - Spearing Strike ([1310222]): 75% normalized MH weapon * mods, armor mitigated, 2.20x Impale crit confirmed:
+                  F3+F15 no-Crus n=8 avg 415.0 vs 426.2 pred; w/ Crusader n=4 avg 445.3 vs 467.4 pred. Matches data/warrior.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=20 | Jagdpanzer Abrams (also F15)]
+  - Deep Wounds ([412613], 3/3 = 60%): FIXED in data/warrior.lua: scales off BASE weapon damage ONLY (0 AP scaling —
+                  Crusader +220 AP produced 0 increase; ignores armor, never crits 0/77, WotLK rolling 4-tick pool):
+                  2H TUF ~127-131/crit (~55% of 233.5 base vs 345 if sheet dmg); 1H MH Stormstrike 67-68/crit
+                  (58% of 116 base vs 219 if sheet dmg); 1H OH Mirah's Song 44/crit (54% of 82 base).
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=20 | Jagdpanzer Abrams & Frank Zetank (source=3)]
+  - Victory Rush ([402927]): ADDED to data/warrior.lua: pure 0.15 * AP (zero base dmg, zero variance, armor mitigated,
+                  2.20x Impale crit): Frank F30 Bloodthirst solves AP = 1357.8 (no Crus) / 1577.8 (w/ Crus) ->
+                  pred 203.7 / 236.7 vs obs 204 / 237 (+33.0 = 0.15 * 220 exact to 0.3 dmg); Jagdpanzer obs 205, 205.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=30&type=damage-done&source=3 | Frank Zetank & Jagdpanzer Abrams (source=20)]
+  - Shield Slam ([23925]): physical armor DR (549/838 = 0.65, n=260), 2.00x crit (1089/550 = 1.98x, n=30),
+                  0 AP scaling (Battle Shout on 856 vs off 855), no Shield Block dmg bonus (SB=1: 850 vs SB=0: 855),
+                  and 1.0 * block_value (850/0.99 - 655 = +203 BV w/ 1H Spec +10% & Def Stance -10%).
+                  Matches data/warrior.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Bite]
+  - Rend ([11574], R7): FIXED in data/warrior.lua: hidden 0.02 * AP per tick (0.14 * AP over 7 ticks / 21s)
+                  independent of weapon speed, dynamic AP mid-DoT, ignores armor, 2.20x Impale crit, scales with
+                  Imp Rend 3/3 (1.35x) & Death Wish (1.20x): verified to 0.03-0.22 dmg across 6 AP states on Fury
+                  (F65 Onyxia n=76, F48 Nythus n=28; AP solved from BT 48+0.45*AP & double-checked by VR 224 vs 223.3):
+                  1396 AP -> 66.03 pred / 66.0 obs; 1489 AP -> 68.55 / 68.33; 1616 AP -> 71.97 / 72.0;
+                  1709 AP -> 74.49 / 74.33; 1929 AP -> 80.43 / 80.33; cross-checked on Arms 2H F3 (66.1-72.4 pred vs 68.3 avg).
+                  [WCL: https://forever.warcraftlogs.com/reports/YaFMBAL2fnVg9T4G?fight=65&type=damage-done&source=14 | Bob Bober (also F48 & h8fJLMNpF67Py9ax F3 Jagdpanzer Abrams)]
+  Remaining gaps:
+  * None major.
+
+[ROGUE] — Implemented (data/rogue.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Core weapon spells (SS, Backstab, Ambush, Hemorrhage, Ghostly Strike): high confidence (Backstab R8 also matched
+                  to 1.5% on 4ZfB9baRrH1qMNv6 F13: 529.0 / 552.0 obs vs 521.5 / 543.2 pred).
+  - Mutilate ([399956] / [1241584] cast, [1241586] MH / [1241590] OH): FIXED in data/rogue.lua: OH hit uses
+                  STANDARD penalized OH weapon damage (0.50 * (1 + dws_mod)) + FULL rank flat (+88 at R3), NOT full OH!
+                  (Changed full_oh = true -> false; with 0/2 DWS, Opportunity 2/5 +8%, Lethality 2/2 2.20x, Felstriker
+                  + Distracting Dagger: F13 poisoned no-Crus n=25 MH 441.4 / OH 272.9 vs 437.3 / 276.2 pred [old full_oh
+                  predicted 409.7]; +Crus n=31 MH 457.7 / OH 280.6 vs 458.9 / 287.0 pred; F15 poisoned no-Crus n=15
+                  MH 453.5 / OH 276.3 vs 443.2 / 279.1 pred; +Crus n=9 MH 481.3 / OH 294.6 vs 464.8 / 289.9 pred).
+                  +50% Poisoned bonus verified exact on BOTH hands (Deadly & Crippling Poison; F12 mob 309->471 = 1.524x
+                  MH, 184->276 = 1.500x OH; F13/F15 unpoisoned->poisoned 296.5->441.4 MH, 187.5->272.9 OH); 2.20x Lethality
+                  crits on both hands; mitigated by physical armor.
+                  [WCL: https://forever.warcraftlogs.com/reports/4ZfB9baRrH1qMNv6?fight=13&type=damage-done&source=2 | 致勝 至盜 (also F15 & trash F12/F18/F24)]
+  - Eviscerate ([11300]): FIXED in data/rogue.lua: DOES NOT ignore armor (amt 661.4 / raw 1010.6 = 0.654, n=75;
+                  removed ignores_armor = true). 0.03 * CP * AP confirmed (2..5 CP raw clusters ~600/835/1085/1330
+                  -> +243/CP; 243/1.20 Imp Evis - 168 rank step = +34.5/CP at AP ~= 1150 -> 0.0300 * AP/CP).
+                  [Log: WoWCombatLog-122926_194222.txt | Home]
+  - Rupture ([11275]): {0.01, 0.02, 0.03, 0.03, 0.03} AP/tick confirmed across 1..5 CP clusters (n=657 norm ticks:
+                  71-73 / 92-96 / 117-119 / 122-125 / 128-133 raw; Crusader +100 AP delta +4.6-5.0 raw = +3.5-3.8
+                  pre-Serrated Blades 1.30x). Matches data/rogue.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Home]
+  - Garrote ([11290]): 0.03 * AP/tick confirmed (n=468 norm ticks: no-Crusader 167.2 obs vs 168.6 pred; Crusader
+                  +100 AP 172.0 obs vs 172.2 pred w/ Opportunity 5/5 +20%). Matches data/rogue.lua.
+                  [Log: WoWCombatLog-122926_194222.txt | Home]
+  - Shank ([1329549]): FIXED in data/rogue.lua: single penalized off-hand hit (NOT MH + full OH): hits/cast = 0.99
+                  (257 hits on 259 casts, 0 misses/dodges/parries -> always_hit = true confirmed); norm raw 47.2
+                  vs OH white swing raw 96.1 (ratio 0.491, n=201; Home has 0/2 DWS); 1.977x crit (62.1/31.4, n=56).
+                  [Log: WoWCombatLog-122926_194222.txt | Home]
+  Remaining gaps:
+  * None major.
+
+[HUNTER] — Implemented (data/hunter.lua) — ALL MAJOR GAPS VERIFIED
+  Verified:
+  - Tooltips & Costs: 22/22 verified (Arcane Shot R1-R8, Serpent Sting R1-R8, Sniper Shot R1-R3, Multi-Shot,
+                  Wing Clip R3, Raptor Strike R8, Mongoose Bite R4). Lone Wolf (+15%) * Ranged Weapon Spec (+5%)
+                  * Improved Stings (+20%) = 1.449 exact multiplicative; Efficiency -15%; Sniper Shot cast time
+                  scales w/ ranged haste (3.48s = 4.0 / 1.15); lvl-60 base mana ~= 1720.
+                  [Probe: /sprobe | Death | 2026-12-31]
+  - Aimed Shot ([20904]) & Focused Fire ([1223755]): Focused Fire 2/2 (+2%) confirmed 100%-uptime passive aura
+                  while pet active; BM Auto Shot (579.2 obs vs 581.1 pred) & normalized 2.80s Aimed Shot R6 +350 flat
+                  (854.3 obs vs 866.0 pred) match Carapace Spine Crossbow (3.30s); MM Barrage 3/3 (+15%) * Lone Wolf
+                  (1.15) * RWS (1.05) = 1.3886 confirmed on Aimed Shot (1283.4 obs vs Auto 726.0). Matches data/hunter.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/h8fJLMNpF67Py9ax?fight=3&type=damage-done&source=15 | Myfather Inprison & Death Owl (source=16)]
+  - Arcane Shot ([14287]): FIXED in data/hunter.lua: hidden server-side 0.15 * RAP scaling confirmed (n=89 norm;
+                  R8 tooltip 284 vs actual raw 456; (196 + 0.15*1210) * 1.2075 = 455.8 pred vs 456 obs), ignores
+                  armor, crits 2.30x w/ Mortal Shots 5/5. Added ap_coef = 0.15.
+                  [Log: WoWCombatLog-123026_131015.txt | Death]
+  - Serpent Sting ([1978] R1 & [13555] R8): FIXED in data/hunter.lua: hidden server-side 0.06 * RAP/tick
+                  (0.30 * RAP over 5 ticks) with 0% downranking confirmed (n=182 R1 raw 114-117 vs 116.9 pred;
+                  n=25 R8 raw 258-264 vs 257.5 pred at RAP ~= 1295), ignores armor, crits 2.30x w/ Mortal Shots.
+                  Added ap_coef = 0.06.
+                  [Log: WoWCombatLog-123026_131015.txt | Death]
+  - Sniper Shot ([1310786]): ranged weapon + flat (590) * mods confirmed, subject to physical armor DR (n=12 norm;
+                  raw 1339.2 vs Auto Shot 634.4 + 590*1.2075 = 1346.8 pred; amt/raw = 0.66). Matches data/hunter.lua.
+                  [Log: WoWCombatLog-123026_131015.txt | Death]
+  - Summon Hawk ([1293527]): single hit/cast (284 casts / 249 hits), physical armor DR (110.7/172.1 = 0.643),
+                  2.00x crit (219.9/110.7 = 1.986x), and 0.04 * AP confirmed (160-172 raw vs ~164 pred at
+                  RAP ~= 1400). Talent flat nodes 104969 (+3/6/9/12/15) & 104967 (+2/4/6/8/10) match DBC.
+                  [Log: WoWCombatLog-122926_194222.txt | Angela; DBC: Forever 1.60.1.71619]
+  - Strider Kick ([1317257]): 100% normalized MH weapon dmg (0 flat), physical armor DR (2.59% F30 / 33.07% F27),
+                  subject to parry (F29), exact 2.30x crit w/ Predator's Edge 5/5 (2.300/2.308/2.297/2.298/2.302x),
+                  and Focused Fire + Improved Tracking mods confirmed across 14 casts (F30 clean n=6 avg 389.8 / all 10
+                  avg 393.6 vs 401.5 pred at MAP=1510, Dal'Rend's 2.80->2.40s norm; Mongoose-SK diff +57.3 vs +61.0 pred;
+                  Raptor 521.0 vs 522.6 pred; MH white 456.5 vs 447.7-456.2 pred; Wing Clip 53.2 vs 53.55 pred).
+                  Matches data/hunter.lua.
+                  [WCL: https://forever.warcraftlogs.com/reports/arRcDmvpdLFZWwCh?fight=30&type=damage-done&source=71 | Elf Moon (also F27/F29)]
+  Remaining gaps:
+  * None major.

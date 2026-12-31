@@ -1,0 +1,10 @@
+package-as: SpellPlot
+
+enable-nolib-creation: no
+
+ignore:
+  - .git
+  - .github
+  - .gitignore
+  - README.md
+  - VERIFICATION_GAPS.txt
