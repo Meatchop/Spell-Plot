@@ -23,6 +23,7 @@ Shaman.talents = {
     call_of_flame        = 104770, -- +5/10/15% Fire Nova, Flame Shock, Searing/Magma Totem dmg; +3/6/9s Flame Shock dur
     improved_fire_totems = 104764, -- +10/20% Fire Nova dmg; +10/20s Magma Totem duration
     call_of_thunder      = 104760, -- +5% crit & -50% mana cost on Lightning Bolt & Chain Lightning
+    lightning_overload   = 104759, -- 10/20/30% chance on LB/CL for free 50%-dmg extra bolt (+5/10/15% expected dmg)
     elemental_fury       = 104766, -- +20/40/60/80/100% crit damage bonus on Elemental spells (1.5x -> 2.0x)
 
     -- Enhancement
@@ -363,6 +364,11 @@ function Shaman.ApplyModifiers(mods, spell, state)
         mods.cost_mul = mods.cost_mul * 0.50
     end
 
+    local lo = t.lightning_overload or 0
+    if lo > 0 and (k == "lightning_bolt" or k == "chain_lightning") then
+        mods.direct_mul = mods.direct_mul * (1.0 + 0.05 * lo)
+    end
+
     local ef = t.elemental_fury or 0
     if ef > 0 and ELEMENTAL_FURY_SPELLS[k] then
         mods.crit_bonus_mod = mods.crit_bonus_mod + 0.20 * ef
@@ -415,14 +421,19 @@ end
 
 Shaman.omitted_notes = {
     heal = "Nature's Swiftness, Ancestral Healing, Water Shield crit mana refunds, Healing Stream Totem (5-min passive).",
-    damage = "Elemental Focus (Clearcasting), Lightning Overload, Elemental Mastery, Stormstrike debuff, weapon imbues, Lightning Shield.",
+    damage = "Elemental Focus (Clearcasting), Elemental Mastery, Stormstrike debuff, weapon imbues, Lightning Shield.",
 }
 
-function Shaman.GetTabNotes(tab_id)
+function Shaman.GetTabNotes(tab_id, state)
     if tab_id == "heal" then
         return { { text = "Chain Heal uses 50% falloff per jump across up to 3 targets." } }
     elseif tab_id == "damage" then
-        return { { text = "Chain Lightning uses 30% falloff per jump across up to 3 targets." } }
+        local out = { { text = "Chain Lightning uses 30% falloff per jump across up to 3 targets." } }
+        local lo = (state and state.talents and state.talents.lightning_overload) or 0
+        if lo > 0 then
+            out[#out + 1] = { text = string.format("Lightning Overload (%d%% chance for 50%%-dmg bolt -> +%d%% expected dmg) is included on LB/CL.", lo * 10, lo * 5) }
+        end
+        return out
     end
     return nil
 end

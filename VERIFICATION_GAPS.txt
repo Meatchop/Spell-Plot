@@ -190,6 +190,10 @@ Audit-Trail Convention:
   - Fire Nova ([408428] R5 dmg): 0.143 SP coef (n=171, raw 251-288 med 266 vs 274 pred at SP ~= 175 solved from
                   Flame Shock & Earth Shock) & uncapped AoE (52 bursts, hit up to 14 targets). Matches data/shaman.lua.
                   [Log: WoWCombatLog-122926_194222.txt | Zot]
+  - Lightning Overload ([408438] passive / [408477] LB / [408484] CL): 10/20/30% chance for 50%-dmg extra bolt
+                  (0.505x norm med 348.0 vs 689.0 base LB, n=33/118; 1.97x Elemental Fury crit 687.0/348.0; 38/145 LB
+                  & 2/16 CL procs). Added passive +5/10/15% expected dmg on LB & CL in data/shaman.lua.
+                  [Log: WoWCombatLog-010127_110635.txt | Ele-Panda; DBC: Forever 1.60.1.71619]
   Remaining gaps:
   * Weapon imbues (Windfury, Flametongue, Frostbrand): PPMs unconfirmed (omitted from static single-spell graph).
 

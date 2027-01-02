@@ -1,7 +1,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "1.1.0"
+ns.VERSION = "1.1.1"
 ns.ICON_TEXTURE = "Interface\\Icons\\Spell_Arcane_MindMastery"
 
 -- Keybinding display strings

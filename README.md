@@ -6,7 +6,7 @@ Standalone spell throughput vs. resource-efficiency scatter plot for **World of 
 
 - **Out-of-combat static evaluation:** Stats, talents, gear, and persistent pre-combat auras are snapshotted out of combat only. Live combat procs are never polled or averaged in as opaque flat discounts.
 - **Explicit conditional variants:** High-signal, priority-flipping states (e.g. Nature's Grace, Eclipse, Rend and Tear, Shatter, Arcane Blast 0-4 stacks, Soul Siphon, Poisoned Mutilate, Riptide Chain Heal, Infusion of Light, Boundless Light, Renewed Hope) are plotted as separate toggleable points rather than hidden averages.
-- **Transparent assumptions:** Every tab includes an info (`i`) button detailing the exact model assumptions, baked-in crit effects (Ignite, Divine Aegis, Illumination, Master of Elements), and intentionally omitted procs.
+- **Transparent assumptions:** Every tab includes an info (`i`) button detailing the exact model assumptions, baked-in passive effects (Ignite, Divine Aegis, Illumination, Master of Elements, Lightning Overload), and intentionally omitted procs.
 - **Empirically verified on Forever 1.60.1:** Class formulas, downranking rules, periodic/channeled crits, armor mitigation, and Forever-specific scaling have been audited against live 1.60.1 combat logs and Warcraft Logs reports (see `VERIFICATION_GAPS.txt` for the full audit trail).
 
 ## Features
