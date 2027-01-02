@@ -254,7 +254,7 @@ local function show_point_tooltip(btn, pt, dataset)
 
     if not tab.is_heal then
         GameTooltip:AddDoubleLine(
-            "Hit / Crit (vs +3 Boss):",
+            string.format("Hit / Crit (vs %s):", dataset.target_label_short or "+3 Boss"),
             string.format("%.1f%% / %.1f%%", (pt.hit or 1) * 100, (pt.crit or 0) * 100),
             0.65, 0.65, 0.70, 0.88, 0.88, 0.92
         )
@@ -286,6 +286,11 @@ local function show_point_tooltip(btn, pt, dataset)
             ns.FormatNumber(pt.expected_st),
             0.65, 0.65, 0.70, 0.85, 0.85, 0.85
         )
+    end
+
+    if dataset.has_stat_overrides and dataset.stat_override_summary then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Stat overrides active: " .. dataset.stat_override_summary, 1.0, 0.74, 0.28, true)
     end
 
     GameTooltip:Show()

@@ -38,12 +38,34 @@ local function style_num_box(box, active_accent)
     end
 end
 
+local function style_delta_box(box, val)
+    if val and val > 0 then
+        box:SetTextColor(0.45, 0.95, 0.58)
+    elseif val and val < 0 then
+        box:SetTextColor(1.00, 0.52, 0.45)
+    else
+        box:SetTextColor(0.76, 0.78, 0.82)
+    end
+end
+
 local function create_num_input(parent, width, height)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetSize(width, height)
     box:SetAutoFocus(false)
     box:SetNumeric(true)
     box:SetMaxLetters(2)
+    box:SetJustifyH("CENTER")
+    box:SetFontObject("GameFontHighlightSmall")
+    box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    return box
+end
+
+local function create_signed_num_input(parent, width, height)
+    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    box:SetSize(width, height)
+    box:SetAutoFocus(false)
+    box:SetNumeric(false)
+    box:SetMaxLetters(6)
     box:SetJustifyH("CENTER")
     box:SetFontObject("GameFontHighlightSmall")
     box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
@@ -190,6 +212,13 @@ local function clear_settings_focus(frame)
     end
     if frame.enc_targets_box and frame.enc_targets_box:HasFocus() then
         frame.enc_targets_box:ClearFocus()
+    end
+    if frame.stat_delta_rows then
+        for _, r in ipairs(frame.stat_delta_rows) do
+            if r.box and r.box:HasFocus() then
+                r.box:ClearFocus()
+            end
+        end
     end
 end
 
@@ -580,6 +609,196 @@ local function create_oh_setting_row(parent, frame)
     return row
 end
 
+local function format_base_stat_for_tooltip(base_state, def, tab_def)
+    if not base_state or not def then return nil end
+    local k = def.key
+    local tid = tab_def and tab_def.id or "damage"
+    local cls = base_state.player_class or ns.GetPlayerClass()
+
+    local function max_school(tbl)
+        local best = 0
+        if tbl then
+            for s = 2, 7 do
+                if (tbl[s] or 0) > best then best = tbl[s] end
+            end
+        end
+        return best
+    end
+
+    if k == "heal_power" then
+        return string.format("%.0f", base_state.healing_power or 0)
+    elseif k == "spell_power" then
+        return string.format("%.0f", max_school(base_state.spell_power))
+    elseif k == "attack_power" then
+        local ap = (tid == "rage") and (base_state.bear_ap or base_state.ap or 0)
+            or (tid == "energy") and (base_state.cat_ap or base_state.ap or 0)
+            or (cls == "HUNTER") and (base_state.rap or base_state.ap or 0)
+            or (base_state.ap or 0)
+        return string.format("%.0f", ap)
+    elseif k == "crit" then
+        local c = (tid == "heal" or (tid == "damage" and cls ~= "HUNTER")) and max_school(base_state.spell_crit)
+            or (cls == "HUNTER" and tid == "damage") and (base_state.ranged_crit or 0)
+            or (base_state.melee_crit or 0)
+        return string.format("%.1f%%", c * 100)
+    elseif k == "hit" then
+        local h = (tid == "damage" and cls ~= "HUNTER") and (base_state.spell_hit or 0)
+            or (cls == "HUNTER" and tid == "damage") and (base_state.ranged_hit or 0)
+            or (base_state.melee_hit or 0)
+        return string.format("%.1f%%", h * 100)
+    elseif k == "haste" then
+        local hs = (tid == "rage") and (base_state.melee_haste or 1.0)
+            or (cls == "HUNTER" and tid == "damage") and (base_state.ranged_haste or 1.0)
+            or (base_state.spell_haste or 1.0)
+        return string.format("%.1f%%", (hs - 1.0) * 100)
+    end
+    return nil
+end
+
+local function create_stat_delta_row(parent, frame)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(SETTING_ROW_HEIGHT)
+    row:EnableMouse(true)
+
+    local suffix = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    suffix:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+    suffix:SetWidth(14)
+    suffix:SetJustifyH("LEFT")
+    row.suffix = suffix
+
+    local box = create_signed_num_input(row, 52, 18)
+    box:SetPoint("RIGHT", suffix, "LEFT", -3, 0)
+    row.box = box
+
+    local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", row, "LEFT", 4, 0)
+    label:SetPoint("RIGHT", box, "LEFT", -6, 0)
+    label:SetJustifyH("LEFT")
+    label:SetWordWrap(false)
+    row.label = label
+
+    local function show_stat_tooltip()
+        local def = row.def
+        if not def or not current_dataset then return end
+        local tid = current_dataset.tab_def.id
+        local cur = ns.GetStatDelta(tid, def.key)
+        local base_str = format_base_stat_for_tooltip(current_dataset.base_state, def, current_dataset.tab_def)
+
+        GameTooltip:SetOwner(row, "ANCHOR_LEFT", -6, 0)
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine("Stat Adjustment — " .. def.label, 1.0, 0.82, 0)
+        GameTooltip:AddLine(def.desc, 1, 1, 1, true)
+        if base_str then
+            GameTooltip:AddDoubleLine("Pre-combat base:", base_str, 0.72, 0.76, 0.82, 0.90, 0.92, 0.96)
+        end
+        if cur ~= 0 then
+            GameTooltip:AddDoubleLine("Active delta:", ns.FormatStatDelta(def.key, cur) .. def.suffix, 0.72, 0.76, 0.82, 1.0, 0.78, 0.30)
+        end
+
+        local refs, ref_note = ns.GetStatBuffReferences(def.key, tid)
+        if refs and #refs > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Forever Buff Reference", 0.95, 0.86, 0.48)
+            for _, entry in ipairs(refs) do
+                GameTooltip:AddDoubleLine(entry[1], entry[2], 0.84, 0.87, 0.92, 0.58, 0.88, 1.0)
+            end
+            if ref_note then
+                GameTooltip:AddLine(ref_note, 0.68, 0.72, 0.78, true)
+            end
+        end
+
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(string.format("Session-only (resets on /reload) · Range: %d to +%d%s", def.min, def.max, def.suffix), 0.62, 0.62, 0.66, true)
+        GameTooltip:Show()
+    end
+
+    local function apply_delta_val(edit, raw_val, normalize_text)
+        local def = row.def
+        if not def or not current_dataset then return end
+        local tid = current_dataset.tab_def.id
+        local clamped = ns.ClampStatDelta(def.key, raw_val)
+        local prev = ns.GetStatDelta(tid, def.key)
+        if normalize_text then
+            edit:SetText(ns.FormatStatDelta(def.key, clamped))
+        end
+        style_delta_box(edit, clamped)
+        if math.abs(clamped - prev) > 1e-6 then
+            ns.SetStatDelta(tid, def.key, clamped)
+            UI.Refresh(false)
+        end
+    end
+
+    row:SetScript("OnEnter", function()
+        show_stat_tooltip()
+    end)
+    row:SetScript("OnLeave", function()
+        if not box:HasFocus() and not box:IsMouseOver() then
+            GameTooltip:Hide()
+        end
+    end)
+    row:SetScript("OnMouseUp", function()
+        box:SetFocus()
+    end)
+
+    box:SetScript("OnEditFocusGained", function(self)
+        self:HighlightText()
+        show_stat_tooltip()
+    end)
+    box:SetScript("OnTextChanged", function(self, userInput)
+        if not userInput or not row.def then return end
+        local txt = strtrim(self:GetText() or "")
+        if txt == "" then
+            apply_delta_val(self, 0, false)
+            if self:HasFocus() then show_stat_tooltip() end
+            return
+        end
+        if txt == "-" or txt == "+" or txt == "." or txt == "-." or txt == "+." then
+            if self:HasFocus() then show_stat_tooltip() end
+            return
+        end
+        local num = tonumber(txt)
+        if num then
+            apply_delta_val(self, num, false)
+            if self:HasFocus() then show_stat_tooltip() end
+        end
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        if row.def then
+            local num = tonumber(strtrim(self:GetText() or "")) or 0
+            apply_delta_val(self, num, true)
+        end
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        if row.def and current_dataset then
+            local cur = ns.GetStatDelta(current_dataset.tab_def.id, row.def.key)
+            self:SetText(ns.FormatStatDelta(row.def.key, cur))
+            style_delta_box(self, cur)
+        end
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        if row.def then
+            local num = tonumber(strtrim(self:GetText() or "")) or 0
+            apply_delta_val(self, num, true)
+        end
+        if row:IsMouseOver() or self:IsMouseOver() then
+            show_stat_tooltip()
+        elseif GameTooltip:GetOwner() == row then
+            GameTooltip:Hide()
+        end
+    end)
+    box:SetScript("OnEnter", function()
+        show_stat_tooltip()
+    end)
+    box:SetScript("OnLeave", function(self)
+        if not self:HasFocus() and not row:IsMouseOver() then
+            GameTooltip:Hide()
+        end
+    end)
+
+    return row
+end
+
 local function update_enc_targets_control(frame)
     if not frame then return end
     local n = ns.ClampTargets(ns.db.aoe_targets)
@@ -592,6 +811,127 @@ local function update_enc_targets_control(frame)
     if frame.enc_targets_box and not frame.enc_targets_box:HasFocus() then
         frame.enc_targets_box:SetText(tostring(n))
     end
+end
+
+local function update_target_level_control(frame, dataset)
+    if not frame then return end
+    local diff = ns.GetTargetLevelDiff()
+    local plvl = (dataset and dataset.state and dataset.state.level) or 60
+    local text = ns.FormatTargetLevelMenu(diff, plvl)
+    if frame.tlvl_dropdown and frame.tlvl_dropdown.OverrideText then
+        frame.tlvl_dropdown:OverrideText(text)
+    elseif frame.tlvl_dropdown and frame.tlvl_dropdown.SetDefaultText then
+        frame.tlvl_dropdown:SetDefaultText(text)
+    end
+    if frame.tlvl_cycle_btn then
+        frame.tlvl_cycle_btn:SetText(text)
+    end
+end
+
+local function update_target_armor_control(frame, dataset)
+    if not frame then return end
+    local mode = ns.GetTargetArmorMode()
+    local base_arm = (dataset and dataset.state and (dataset.state.target_base_armor or dataset.state.target_armor)) or 3731
+    local text = ns.FormatArmorModeMenu(mode, base_arm)
+    if frame.tarm_dropdown and frame.tarm_dropdown.OverrideText then
+        frame.tarm_dropdown:OverrideText(text)
+    elseif frame.tarm_dropdown and frame.tarm_dropdown.SetDefaultText then
+        frame.tarm_dropdown:SetDefaultText(text)
+    end
+    if frame.tarm_cycle_btn then
+        frame.tarm_cycle_btn:SetText(text)
+    end
+end
+
+local function create_target_debuff_row(parent, idx)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(SETTING_ROW_HEIGHT)
+
+    local check = CreateFrame("CheckButton", "SpellPlotTargetDebuffCheck" .. idx, row, "UICheckButtonTemplate")
+    check:SetSize(24, 24)
+    check:SetPoint("LEFT", row, "LEFT", 0, 0)
+    if check.Text then
+        check.Text:SetText("")
+        check.Text:Hide()
+    end
+    check:SetHitRectInsets(0, -(SIDE_CONTENT_WIDTH - 26), 0, 0)
+
+    local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", check, "RIGHT", 2, 0)
+    label:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+    label:SetJustifyH("LEFT")
+    label:SetWordWrap(false)
+
+    check:SetScript("OnClick", function(self)
+        local def = row.def
+        if not def then return end
+        local checked = self:GetChecked() and true or false
+        play_native_sound(
+            checked and "IG_MAINMENU_OPTION_CHECKBOX_ON" or "IG_MAINMENU_OPTION_CHECKBOX_OFF",
+            checked and 856 or 857
+        )
+        ns.SetTargetDebuff(def.key, checked)
+        UI.Refresh(false)
+    end)
+    check:SetScript("OnEnter", function(self)
+        local def = row.def
+        if not def then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT", -6, 0)
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(def.title or def.label, 1.0, 0.82, 0)
+        GameTooltip:AddLine(def.desc, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    check:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    row.check = check
+    row.label = label
+    return row
+end
+
+local function layout_stat_adjustments(frame, content, dataset, y)
+    local tab_def = dataset.tab_def
+    local tid = tab_def.id
+    local defs = ns.GetTabStatDeltaDefs(tid)
+    local has_overrides = dataset.has_stat_overrides and true or false
+
+    frame.set_stats_hdr:ClearAllPoints()
+    frame.set_stats_hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+    frame.set_stats_hdr:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+    frame.set_stats_hdr:Show()
+    frame.set_stats_reset_btn:SetShown(has_overrides)
+    y = y - 22
+
+    for i, def in ipairs(defs) do
+        local row = frame.stat_delta_rows[i]
+        if not row then
+            row = create_stat_delta_row(content, frame)
+            frame.stat_delta_rows[i] = row
+        end
+        row.def = def
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+        row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+
+        row.label:SetText(def.label)
+        row.suffix:SetText(def.suffix or "")
+
+        local cur = ns.GetStatDelta(tid, def.key)
+        if not row.box:HasFocus() then
+            row.box:SetText(ns.FormatStatDelta(def.key, cur))
+            style_delta_box(row.box, cur)
+        end
+
+        row:Show()
+        y = y - SETTING_ROW_HEIGHT
+    end
+
+    for i = #defs + 1, #frame.stat_delta_rows do
+        frame.stat_delta_rows[i].def = nil
+        frame.stat_delta_rows[i]:Hide()
+    end
+
+    return y - 10
 end
 
 rebuild_settings = function(frame, dataset)
@@ -620,8 +960,15 @@ rebuild_settings = function(frame, dataset)
         frame.set_enc_hdr:Hide()
         frame.set_enc_wrap:Hide()
         frame.set_enc_note:Hide()
-        frame.set_model_hdr:Hide()
+        frame.set_tlvl_hdr:Hide()
+        frame.set_tlvl_wrap:Hide()
+        frame.set_tarm_wrap:Hide()
         frame.set_model_text:Hide()
+        frame.set_tdebuffs_hdr:Hide()
+        for _, r in ipairs(frame.tdebuff_rows) do
+            r.def = nil
+            r:Hide()
+        end
     end
 
     if is_heal then
@@ -645,7 +992,10 @@ rebuild_settings = function(frame, dataset)
         frame.set_amp_row:Show()
         y = y - 32
 
-        -- 2. AoE Heal Targets (only shown when known AoE healing spells exist)
+        -- 2. Stat Adjustments (+/- hypothetical deltas)
+        y = layout_stat_adjustments(frame, content, dataset, y)
+
+        -- 3. AoE Heal Targets (only shown when known AoE healing spells exist)
         local aoe_heals = dataset.aoe_heal_spells or {}
         if #aoe_heals > 0 then
             frame.set_aoe_heal_hdr:ClearAllPoints()
@@ -690,7 +1040,7 @@ rebuild_settings = function(frame, dataset)
             frame.aoe_target_rows[i]:Hide()
         end
 
-        -- 3. Overhealing %
+        -- 4. Overhealing %
         local oh_list = dataset.overheal_spells or {}
         if #oh_list > 0 then
             frame.set_oh_hdr:ClearAllPoints()
@@ -740,7 +1090,7 @@ rebuild_settings = function(frame, dataset)
             frame.oh_setting_rows[i]:Hide()
         end
     else
-        -- DPS / Tank tabs: single Encounter Targets control + concise Target Model summary
+        -- 1. Encounter Targets
         frame.set_enc_hdr:ClearAllPoints()
         frame.set_enc_hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
         frame.set_enc_hdr:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
@@ -764,38 +1114,138 @@ rebuild_settings = function(frame, dataset)
         frame.set_enc_note:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, y)
         frame.set_enc_note:Show()
         local note_h = math.max(24, math.ceil((frame.set_enc_note:GetStringHeight() or 24) + 0.5))
-        y = y - note_h - 14
+        y = y - note_h - 12
 
-        -- Target Model summary
-        frame.set_model_hdr:ClearAllPoints()
-        frame.set_model_hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
-        frame.set_model_hdr:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
-        frame.set_model_hdr:Show()
-        y = y - 22
+        -- 2. Target Level (+0 to +3 Boss) & optional Target Armor Shred + live model summary
+        frame.set_tlvl_hdr.text:SetText(dataset.uses_target_armor and "Target Level & Armor" or "Target Level")
+        frame.set_tlvl_hdr:ClearAllPoints()
+        frame.set_tlvl_hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+        frame.set_tlvl_hdr:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+        frame.set_tlvl_hdr:Show()
+        y = y - 24
+
+        update_target_level_control(frame, dataset)
+        frame.set_tlvl_wrap:ClearAllPoints()
+        frame.set_tlvl_wrap:SetPoint("TOPLEFT", content, "TOPLEFT", 2, y)
+        frame.set_tlvl_wrap:SetPoint("TOPRIGHT", content, "TOPRIGHT", -2, y)
+        frame.set_tlvl_wrap:Show()
+        y = y - 26
+
+        if dataset.uses_target_armor then
+            update_target_armor_control(frame, dataset)
+            frame.set_tarm_wrap:ClearAllPoints()
+            frame.set_tarm_wrap:SetPoint("TOPLEFT", content, "TOPLEFT", 2, y)
+            frame.set_tarm_wrap:SetPoint("TOPRIGHT", content, "TOPRIGHT", -2, y)
+            frame.set_tarm_wrap:Show()
+            y = y - 26
+        else
+            frame.set_tarm_wrap:Hide()
+        end
 
         local st = dataset.state
-        local tlvl = st and st.target_level or 63
+        local diff = dataset.target_level_diff or ns.GetTargetLevelDiff()
         local tarm = st and st.target_armor or 3731
+        local spell_miss = math.floor(ns.Engine.GetSpellBaseMiss(diff) * 100 + 0.5)
+        local phys_miss = ns.Engine.GetPhysBaseMiss(diff) * 100
+        local gap = diff * 5
+        local dodge_pct = (0.05 + gap * 0.001) * 100
+        local parry_pct = ((gap >= 11) and 0.14 or (0.05 + gap * 0.001)) * 100
+        local supp_pct = gap * 0.2
+        local cls = (st and st.player_class) or ns.GetPlayerClass()
         local model_desc
         if tab_def.id == "damage" then
-            model_desc = string.format("Fixed +3 Boss (Lvl %d)\n17%% base spell miss · 0%% floor · 0 resist", tlvl)
+            if cls == "HUNTER" then
+                model_desc = string.format("%d armor · %.1f%% base miss · %.1f%% crit supp.", tarm, phys_miss, supp_pct)
+            elseif cls == "SHAMAN" then
+                model_desc = string.format("%d%% spell / %.1f%% melee miss · %d armor", spell_miss, phys_miss, tarm)
+            elseif cls == "PALADIN" then
+                model_desc = string.format("%d%% spell / %.1f%% melee miss · Holy ignores armor", spell_miss, phys_miss)
+            else
+                model_desc = string.format("%d%% base spell miss · 0%% floor · 0 resist", spell_miss)
+            end
         elseif tab_def.id == "rage" then
-            model_desc = string.format("Fixed +3 Boss (Lvl %d · %d armor)\nFrom front: Dodge, Parry & Block active", tlvl, tarm)
+            model_desc = string.format("%d armor · Front: %.1f%% miss, %.1f%% dodge, %.1f%% parry", tarm, phys_miss, dodge_pct, parry_pct)
         elseif tab_def.id == "energy" then
-            model_desc = string.format("Fixed +3 Boss (Lvl %d · %d armor)\nFrom behind: Dodge only · %d CP finishers", tlvl, tarm, tab_def.combo_points or 5)
+            model_desc = string.format("%d armor · Behind: %.1f%% miss, %.1f%% dodge · %d CP", tarm, phys_miss, dodge_pct, tab_def.combo_points or 5)
         else
-            model_desc = string.format("Fixed +3 Boss (Lvl %d)", tlvl)
+            model_desc = string.format("%d armor", tarm)
         end
         frame.set_model_text:SetText(model_desc)
         frame.set_model_text:ClearAllPoints()
         frame.set_model_text:SetPoint("TOPLEFT", content, "TOPLEFT", 4, y)
         frame.set_model_text:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, y)
         frame.set_model_text:Show()
-        local model_h = math.max(28, math.ceil((frame.set_model_text:GetStringHeight() or 32) + 0.5))
-        y = y - model_h - 8
+        local model_h = math.max(24, math.ceil((frame.set_model_text:GetStringHeight() or 24) + 0.5))
+        y = y - model_h - 12
+
+        -- 3. Raid Target Debuffs (class-filtered; only Damage tabs)
+        local debuff_defs = ns.GetTabTargetDebuffDefs(tab_def.id)
+        if #debuff_defs > 0 then
+            frame.set_tdebuffs_hdr:ClearAllPoints()
+            frame.set_tdebuffs_hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+            frame.set_tdebuffs_hdr:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+            frame.set_tdebuffs_hdr:Show()
+            y = y - 22
+
+            for i, def in ipairs(debuff_defs) do
+                local row = frame.tdebuff_rows[i]
+                if not row then
+                    row = create_target_debuff_row(content, i)
+                    frame.tdebuff_rows[i] = row
+                end
+                row.def = def
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+                row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+
+                local on = ns.GetTargetDebuff(def.key)
+                row.check:SetChecked(on)
+                row.label:SetText(def.label)
+                if on then
+                    row.label:SetTextColor(0.58, 0.88, 1.0)
+                else
+                    row.label:SetTextColor(0.86, 0.88, 0.92)
+                end
+
+                row:Show()
+                y = y - SETTING_ROW_HEIGHT
+            end
+            y = y - 10
+        else
+            frame.set_tdebuffs_hdr:Hide()
+        end
+        for i = #debuff_defs + 1, #frame.tdebuff_rows do
+            frame.tdebuff_rows[i].def = nil
+            frame.tdebuff_rows[i]:Hide()
+        end
+
+        -- 4. Stat Adjustments (+/- hypothetical deltas)
+        y = layout_stat_adjustments(frame, content, dataset, y)
     end
 
     content:SetHeight(math.max(1, -y + 8))
+end
+
+local function update_override_banner(frame, dataset)
+    if not frame or not frame.override_banner or not frame.plot then return end
+    local has_overrides = (dataset and dataset.has_stat_overrides and dataset.stat_override_summary) and true or false
+    if has_overrides then
+        frame.override_banner.text:SetText(
+            "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14:0:0|t |cFFFFCA4AStat Overrides:|r " .. dataset.stat_override_summary
+        )
+        frame.override_banner:Show()
+        frame.plot:ClearAllPoints()
+        frame.plot:SetPoint("TOPLEFT", frame.override_banner, "BOTTOMLEFT", 0, -4)
+        frame.plot:SetPoint("BOTTOMRIGHT", frame.side_panel, "BOTTOMLEFT", -6, 0)
+    else
+        frame.override_banner:Hide()
+        frame.plot:ClearAllPoints()
+        frame.plot:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -60)
+        frame.plot:SetPoint("BOTTOMRIGHT", frame.side_panel, "BOTTOMLEFT", -6, 0)
+    end
+    if frame.settings_tab_btn and frame.settings_tab_btn.label then
+        frame.settings_tab_btn.label:SetText(has_overrides and "Settings |cFFFFB830*|r" or "Settings")
+    end
 end
 
 local function update_side_mode(frame)
@@ -857,15 +1307,35 @@ local function show_assumptions_tooltip(btn)
             GameTooltip:AddLine("• Distinct healing talents stack multiplicatively.", 0.88, 0.90, 0.94, true)
         elseif tab_def.id == "damage" then
             local tlvl = state and state.target_level or 63
-            GameTooltip:AddLine(string.format("• Target: +3 Boss (Lvl %d, 17%% base spell miss, 0%% floor, 0 resist).", tlvl), 0.88, 0.90, 0.94, true)
+            local diff = (current_dataset and current_dataset.target_level_diff) or ns.GetTargetLevelDiff()
+            local tgt_lbl = ns.FormatTargetLevelShort(diff, tlvl)
+            local spell_miss = math.floor(ns.Engine.GetSpellBaseMiss(diff) * 100 + 0.5)
+            local cls = (state and state.player_class) or ns.GetPlayerClass()
+            if cls == "HUNTER" then
+                GameTooltip:AddLine(string.format("• Target: %s (%d armor, %.1f%% base miss).", tgt_lbl, state and state.target_armor or 3731, ns.Engine.GetPhysBaseMiss(diff) * 100), 0.88, 0.90, 0.94, true)
+            else
+                GameTooltip:AddLine(string.format("• Target: %s (%d%% base spell miss, 0%% floor, 0 resist).", tgt_lbl, spell_miss), 0.88, 0.90, 0.94, true)
+            end
         elseif tab_def.id == "rage" then
             local tlvl = state and state.target_level or 63
             local tarm = state and state.target_armor or 3731
-            GameTooltip:AddLine(string.format("• Target: +3 Boss (Lvl %d, %d armor, from front: Dodge/Parry/Block).", tlvl, tarm), 0.88, 0.90, 0.94, true)
+            local diff = (current_dataset and current_dataset.target_level_diff) or ns.GetTargetLevelDiff()
+            local tgt_lbl = ns.FormatTargetLevelShort(diff, tlvl)
+            GameTooltip:AddLine(string.format("• Target: %s (%d armor, from front: Dodge/Parry/Block).", tgt_lbl, tarm), 0.88, 0.90, 0.94, true)
         elseif tab_def.id == "energy" then
             local tlvl = state and state.target_level or 63
             local tarm = state and state.target_armor or 3731
-            GameTooltip:AddLine(string.format("• Target: +3 Boss (Lvl %d, %d armor, from behind: Dodge only); finishers at %d CP.", tlvl, tarm, tab_def.combo_points or 5), 0.88, 0.90, 0.94, true)
+            local diff = (current_dataset and current_dataset.target_level_diff) or ns.GetTargetLevelDiff()
+            local tgt_lbl = ns.FormatTargetLevelShort(diff, tlvl)
+            GameTooltip:AddLine(string.format("• Target: %s (%d armor, from behind: Dodge only); finishers at %d CP.", tgt_lbl, tarm, tab_def.combo_points or 5), 0.88, 0.90, 0.94, true)
+        end
+
+        if current_dataset and current_dataset.target_debuff_summary then
+            GameTooltip:AddLine("• Raid target debuffs: " .. current_dataset.target_debuff_summary .. ".", 0.58, 0.88, 1.0, true)
+        end
+
+        if current_dataset and current_dataset.has_stat_overrides and current_dataset.stat_override_summary then
+            GameTooltip:AddLine("• Active stat overrides: " .. current_dataset.stat_override_summary .. " (hypothetical sandbox).", 1.0, 0.78, 0.30, true)
         end
 
         if class_mod and class_mod.GetTabNotes then
@@ -908,7 +1378,16 @@ function UI.UpdateStatusBar()
         if current_dataset.has_aoe_spells and (current_dataset.aoe_targets or 1) > 1 then
             parts[#parts + 1] = string.format("|cFF88E09A%d targets|r", current_dataset.aoe_targets)
         end
-        parts[#parts + 1] = "vs +3 Boss"
+        local diff = current_dataset.target_level_diff or 3
+        local tgt_lbl = current_dataset.target_label_short or "+3 Boss"
+        if diff ~= 3 then
+            parts[#parts + 1] = "|cFF88D8FFvs " .. tgt_lbl .. "|r"
+        else
+            parts[#parts + 1] = "vs " .. tgt_lbl
+        end
+        if current_dataset.target_debuff_summary then
+            parts[#parts + 1] = "|cFF77CCFF+" .. current_dataset.target_debuff_summary .. "|r"
+        end
     elseif current_dataset.with_amplify_magic then
         parts[#parts + 1] = string.format("|cFF77CCFF+Amp Magic (+%d)|r", ns.AMPLIFY_MAGIC_HEAL_POWER or 225)
     end
@@ -936,6 +1415,7 @@ function UI.Refresh(force_refresh)
 
     update_bottom_tabs(main_frame)
     update_side_mode(main_frame)
+    update_override_banner(main_frame, current_dataset)
     rebuild_legend(main_frame, current_dataset)
     rebuild_settings(main_frame, current_dataset)
     main_frame.plot:Render(current_dataset)
@@ -1300,12 +1780,173 @@ function UI.Create()
     enc_note:SetWordWrap(true)
     frame.set_enc_note = enc_note
 
-    frame.set_model_hdr = create_section_header(settings_content, "Target Model")
-    local model_text = settings_content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.set_tlvl_hdr = create_section_header(settings_content, "Target Level")
+
+    local tlvl_wrap = CreateFrame("Frame", nil, settings_content)
+    tlvl_wrap:SetHeight(24)
+    if has_template("WowStyle1DropdownTemplate") then
+        local tdd = CreateFrame("DropdownButton", "SpellPlotTargetLevelDropdown", tlvl_wrap, "WowStyle1DropdownTemplate")
+        tdd:SetPoint("LEFT", tlvl_wrap, "LEFT", 0, 0)
+        tdd:SetPoint("RIGHT", tlvl_wrap, "RIGHT", 0, 0)
+        tdd:SetHeight(22)
+        tdd:SetupMenu(function(_, root)
+            root:CreateTitle("Target Level (vs Player)")
+            local plvl = (current_dataset and current_dataset.state and current_dataset.state.level) or 60
+            for _, diff in ipairs({ 0, 1, 2, 3 }) do
+                local lbl = ns.FormatTargetLevelMenu(diff, plvl)
+                root:CreateRadio(lbl,
+                    function() return ns.GetTargetLevelDiff() == diff end,
+                    function()
+                        ns.SetTargetLevelDiff(diff)
+                        update_target_level_control(frame, current_dataset)
+                        UI.Refresh(false)
+                    end)
+            end
+        end)
+        frame.tlvl_dropdown = tdd
+    else
+        local tbtn = CreateFrame("Button", nil, tlvl_wrap, "UIPanelButtonTemplate")
+        tbtn:SetPoint("LEFT", tlvl_wrap, "LEFT", 0, 0)
+        tbtn:SetPoint("RIGHT", tlvl_wrap, "RIGHT", 0, 0)
+        tbtn:SetHeight(22)
+        tbtn:SetScript("OnClick", function()
+            play_native_sound("IG_MAINMENU_OPTION_CHECKBOX_ON", 856)
+            local next_diff = (ns.GetTargetLevelDiff() + 1) % 4
+            ns.SetTargetLevelDiff(next_diff)
+            UI.Refresh(false)
+        end)
+        frame.tlvl_cycle_btn = tbtn
+    end
+    frame.set_tlvl_wrap = tlvl_wrap
+
+    local tarm_wrap = CreateFrame("Frame", nil, settings_content)
+    tarm_wrap:SetHeight(24)
+    if has_template("WowStyle1DropdownTemplate") then
+        local add = CreateFrame("DropdownButton", "SpellPlotTargetArmorDropdown", tarm_wrap, "WowStyle1DropdownTemplate")
+        add:SetPoint("LEFT", tarm_wrap, "LEFT", 0, 0)
+        add:SetPoint("RIGHT", tarm_wrap, "RIGHT", 0, 0)
+        add:SetHeight(22)
+        add:SetupMenu(function(_, root)
+            root:CreateTitle("Target Armor Shred")
+            local base_arm = (current_dataset and current_dataset.state and (current_dataset.state.target_base_armor or current_dataset.state.target_armor)) or 3731
+            for _, mode in ipairs({ "none", "sunder_ff", "full" }) do
+                local lbl = ns.FormatArmorModeMenu(mode, base_arm)
+                root:CreateRadio(lbl,
+                    function() return ns.GetTargetArmorMode() == mode end,
+                    function()
+                        ns.SetTargetArmorMode(mode)
+                        update_target_armor_control(frame, current_dataset)
+                        UI.Refresh(false)
+                    end)
+            end
+        end)
+        frame.tarm_dropdown = add
+    else
+        local abtn = CreateFrame("Button", nil, tarm_wrap, "UIPanelButtonTemplate")
+        abtn:SetPoint("LEFT", tarm_wrap, "LEFT", 0, 0)
+        abtn:SetPoint("RIGHT", tarm_wrap, "RIGHT", 0, 0)
+        abtn:SetHeight(22)
+        abtn:SetScript("OnClick", function()
+            play_native_sound("IG_MAINMENU_OPTION_CHECKBOX_ON", 856)
+            local cur = ns.GetTargetArmorMode()
+            local nxt = (cur == "none") and "sunder_ff" or ((cur == "sunder_ff") and "full" or "none")
+            ns.SetTargetArmorMode(nxt)
+            UI.Refresh(false)
+        end)
+        frame.tarm_cycle_btn = abtn
+    end
+    frame.set_tarm_wrap = tarm_wrap
+
+    local model_text = settings_content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     model_text:SetJustifyH("LEFT")
     model_text:SetWordWrap(true)
-    model_text:SetTextColor(0.80, 0.83, 0.88)
     frame.set_model_text = model_text
+
+    frame.set_tdebuffs_hdr = create_section_header(settings_content, "Raid Target Debuffs")
+    frame.tdebuff_rows = {}
+
+    -- Shared Settings section: Manual Stat Adjustments (+/- final combat stats)
+    local stats_hdr = create_section_header(settings_content, "Stat Adjustments")
+    local stats_reset_btn = CreateFrame("Button", nil, stats_hdr)
+    stats_reset_btn:SetSize(42, 16)
+    stats_reset_btn:SetPoint("RIGHT", stats_hdr, "RIGHT", -2, 1)
+    local stats_reset_lbl = stats_reset_btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    stats_reset_lbl:SetAllPoints()
+    stats_reset_lbl:SetJustifyH("RIGHT")
+    stats_reset_lbl:SetText("Reset")
+    stats_reset_lbl:SetTextColor(1.0, 0.74, 0.28)
+    stats_reset_btn:SetScript("OnEnter", function()
+        stats_reset_lbl:SetTextColor(1.0, 0.90, 0.55)
+    end)
+    stats_reset_btn:SetScript("OnLeave", function()
+        stats_reset_lbl:SetTextColor(1.0, 0.74, 0.28)
+    end)
+    stats_reset_btn:SetScript("OnClick", function()
+        if not current_dataset then return end
+        clear_settings_focus(frame)
+        play_native_sound("IG_MAINMENU_OPTION_CHECKBOX_OFF", 857)
+        ns.ResetTabStatDeltas(current_dataset.tab_def.id)
+        UI.Refresh(false)
+    end)
+    stats_reset_btn:Hide()
+    frame.set_stats_hdr = stats_hdr
+    frame.set_stats_reset_btn = stats_reset_btn
+    frame.stat_delta_rows = {}
+
+    -- Active Stat Overrides Guardrail Banner (shown above plot whenever any delta != 0)
+    local override_banner = CreateFrame("Frame", nil, frame)
+    override_banner:SetHeight(24)
+    override_banner:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -60)
+    override_banner:SetPoint("TOPRIGHT", side_panel, "TOPLEFT", -6, 0)
+    override_banner:EnableMouse(true)
+
+    local ob_bg = override_banner:CreateTexture(nil, "BACKGROUND")
+    ob_bg:SetAllPoints()
+    ob_bg:SetColorTexture(0.26, 0.17, 0.03, 0.88)
+
+    local ob_top = override_banner:CreateTexture(nil, "ARTWORK")
+    ob_top:SetHeight(1)
+    ob_top:SetPoint("TOPLEFT", override_banner, "TOPLEFT", 0, 0)
+    ob_top:SetPoint("TOPRIGHT", override_banner, "TOPRIGHT", 0, 0)
+    ob_top:SetColorTexture(0.95, 0.72, 0.20, 0.75)
+
+    local ob_bot = override_banner:CreateTexture(nil, "ARTWORK")
+    ob_bot:SetHeight(1)
+    ob_bot:SetPoint("BOTTOMLEFT", override_banner, "BOTTOMLEFT", 0, 0)
+    ob_bot:SetPoint("BOTTOMRIGHT", override_banner, "BOTTOMRIGHT", 0, 0)
+    ob_bot:SetColorTexture(0.95, 0.72, 0.20, 0.75)
+
+    local ob_reset = CreateFrame("Button", nil, override_banner, "UIPanelButtonTemplate")
+    ob_reset:SetSize(54, 18)
+    ob_reset:SetPoint("RIGHT", override_banner, "RIGHT", -4, 0)
+    ob_reset:SetText("Reset")
+    ob_reset:SetScript("OnClick", function()
+        if not current_dataset then return end
+        clear_settings_focus(frame)
+        play_native_sound("IG_MAINMENU_OPTION_CHECKBOX_OFF", 857)
+        ns.ResetTabStatDeltas(current_dataset.tab_def.id)
+        UI.Refresh(false)
+    end)
+
+    local ob_text = override_banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ob_text:SetPoint("LEFT", override_banner, "LEFT", 6, 0)
+    ob_text:SetPoint("RIGHT", ob_reset, "LEFT", -6, 0)
+    ob_text:SetJustifyH("LEFT")
+    ob_text:SetWordWrap(false)
+    override_banner.text = ob_text
+
+    override_banner:SetScript("OnEnter", function(self)
+        if not current_dataset or not current_dataset.stat_override_summary then return end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT", 0, -4)
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine("Hypothetical Stat Overrides Active", 1.0, 0.82, 0)
+        GameTooltip:AddLine(current_dataset.stat_override_summary, 1.0, 0.92, 0.70, true)
+        GameTooltip:AddLine("Chart values include your session-only stat adjustments from Settings (reset automatically on /reload). Click Reset to return to your actual pre-combat stats.", 0.82, 0.85, 0.90, true)
+        GameTooltip:Show()
+    end)
+    override_banner:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    override_banner:Hide()
+    frame.override_banner = override_banner
 
     -- Left-Side Scatter Plot Widget
     local plot = ns.Plot.Create(
@@ -1549,7 +2190,7 @@ function UI.RegisterOptions()
     desc:SetJustifyH("LEFT")
     desc:SetText(
         "Standalone spell throughput vs. resource efficiency graph for WoW Forever.\n" ..
-        "Evaluates strictly from pre-combat character stats against a fixed +3 Boss target (zero in-combat work).\n\n" ..
+        "Evaluates strictly from pre-combat character stats against a configurable target level (default +3 Boss, zero in-combat work).\n\n" ..
         "Slash commands: /splot, /splot heal, /splot dmg, /splot rage, /splot energy, /splot minimap, /splot refresh, /splot reset"
     )
 
@@ -1576,6 +2217,17 @@ function UI.RegisterOptions()
     reset_heal_btn:SetScript("OnClick", function()
         ns.ResetAllOverhealToDefaults()
         ns.ResetAllSpellTargetsToDefaults()
+        if UI.IsShown() then
+            UI.Refresh(false)
+        end
+    end)
+
+    local reset_stats_btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    reset_stats_btn:SetSize(180, 24)
+    reset_stats_btn:SetPoint("LEFT", reset_heal_btn, "RIGHT", 10, 0)
+    reset_stats_btn:SetText("Reset Stat Overrides")
+    reset_stats_btn:SetScript("OnClick", function()
+        ns.ResetAllStatDeltas()
         if UI.IsShown() then
             UI.Refresh(false)
         end

@@ -418,13 +418,16 @@ function Hunter.ApplyModifiers(mods, spell, state)
 end
 
 Hunter.omitted_notes = {
-    damage = "Auto Shot weaving, Rapid Fire, Bestial Wrath, Imp. Aspect of the Hawk, Hunter's Mark, Slaying bonuses, pet attacks.",
+    damage = "Auto Shot weaving, Rapid Fire, Bestial Wrath, Imp. Aspect of the Hawk, Slaying bonuses, pet attacks.",
 }
 
 function Hunter.GetTabNotes(tab_id, state)
     if tab_id ~= "damage" or not state then return nil end
     local out = {}
-    out[#out + 1] = { text = string.format("Physical shots/strikes use +3 Boss armor (%d) & 8%% base miss; Aimed/Sniper scale cast time with Ranged Haste.", state.target_armor or 3731) }
+    local diff = state.target_level_diff or ((state.target_level or 63) - (state.level or 60))
+    local miss_pct = ns.Engine.GetPhysBaseMiss(diff) * 100
+    local tgt_lbl = ns.FormatTargetLevelShort(diff, state.target_level)
+    out[#out + 1] = { text = string.format("Physical shots/strikes use %s armor (%d) & %.1f%% base miss; Aimed/Sniper scale cast time with Ranged Haste.", tgt_lbl, state.target_armor or 3731, miss_pct) }
     local t = state.talents or {}
     if (t.lone_wolf or 0) > 0 and (not state.has_pet) then
         out[#out + 1] = { text = "Lone Wolf active (no pet): +15% all damage." }

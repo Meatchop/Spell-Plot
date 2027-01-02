@@ -140,12 +140,44 @@ function Data.BuildDataset(tab_id, aoe_targets, force_refresh)
     local class_mod = ns.GetClassModule()
 
     local with_amp = (tab_def.is_heal == true) and ns.GetWithAmplifyMagic() or false
-    local eval_opts = with_amp and { with_amplify_magic = true } or nil
+    local target_level_diff = tab_def.is_heal and 3 or ns.GetTargetLevelDiff()
+    local uses_armor = ns.TabUsesTargetArmor(tab_def.id)
+    local armor_mode = uses_armor and ns.GetTargetArmorMode() or "none"
+
+    local with_coe, with_jotc, with_hm = false, false, false
+    for _, def in ipairs(ns.GetTabTargetDebuffDefs(tab_def.id)) do
+        if ns.GetTargetDebuff(def.key) then
+            if def.key == "coe" then with_coe = true
+            elseif def.key == "jotc" then with_jotc = true
+            elseif def.key == "hunters_mark" then with_hm = true
+            end
+        end
+    end
+
+    local eval_opts = nil
+    if with_amp or with_coe or with_jotc then
+        eval_opts = {
+            with_amplify_magic = with_amp,
+            with_coe = with_coe,
+            with_jotc = with_jotc,
+        }
+    end
+
+    local stat_deltas = ns.GetTabStatDeltas(tab_def.id)
+    local override_summary = ns.FormatActiveStatDeltas(tab_def.id)
+    local debuff_summary = (not tab_def.is_heal) and ns.FormatActiveTargetDebuffs(tab_def.id, armor_mode) or nil
 
     local dataset = {
         tab_def = tab_def,
         aoe_targets = target_n,
+        target_level_diff = target_level_diff,
+        target_label_short = ns.FormatTargetLevelShort(target_level_diff, nil),
+        uses_target_armor = uses_armor,
+        target_armor_mode = armor_mode,
+        target_debuff_summary = debuff_summary,
         with_amplify_magic = with_amp,
+        has_stat_overrides = (override_summary ~= nil),
+        stat_override_summary = override_summary,
         series = {},
         aoe_heal_spells = {},
         overheal_spells = {},
@@ -162,11 +194,15 @@ function Data.BuildDataset(tab_id, aoe_targets, force_refresh)
         return dataset
     end
 
-    local state = ns.State.GetSnapshot(force_refresh)
-    if not state then
+    local base_state = ns.State.GetSnapshot(force_refresh)
+    if not base_state then
         return dataset
     end
+    local target_opts = { armor_mode = armor_mode, hunters_mark = with_hm }
+    local state = ns.State.ApplySettings(base_state, tab_def, target_level_diff, stat_deltas, target_opts)
+    dataset.base_state = base_state
     dataset.state = state
+    dataset.target_label_short = ns.FormatTargetLevelShort(target_level_diff, state.target_level)
 
     local series_list = dataset.series
     local variants = class_mod.variants or {}

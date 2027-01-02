@@ -29,6 +29,37 @@ local function armor_dr(armor, attacker_lvl)
     return math_max(0.0, math_min(0.75, armor / denom))
 end
 
+-- Classic/Forever base spell miss by (target_level - player_level):
+-- +0: 4%, +1: 5%, +2: 6%, +3 Boss: 17% (0% hit-cap floor on WoW Forever).
+local function spell_base_miss(lvl_diff)
+    local d = lvl_diff or 3
+    if d <= 0 then
+        return math_max(0.01, 0.04 + d * 0.01)
+    elseif d == 1 then
+        return 0.05
+    elseif d == 2 then
+        return 0.06
+    else
+        return math_min(0.99, 0.17 + (d - 3) * 0.11)
+    end
+end
+
+local function phys_base_miss(lvl_diff)
+    local gap = (lvl_diff or 3) * 5
+    if gap >= 11 then
+        return 0.05 + gap * 0.002 + (gap - 10) * 0.002
+    end
+    return math_max(0.0, 0.05 + gap * 0.001)
+end
+
+function Engine.GetSpellBaseMiss(lvl_diff)
+    return spell_base_miss(lvl_diff)
+end
+
+function Engine.GetPhysBaseMiss(lvl_diff)
+    return phys_base_miss(lvl_diff)
+end
+
 -- Geometric sum for multi-target scaling across a component's target range [min_target, max_target].
 -- Single-target (N=1) and multi-target (N>1) both run through the exact same function.
 local function component_target_multiplier(comp, target_count, extra_jumps)
@@ -224,13 +255,16 @@ local function eval_component(class_mod, comp, spell, rank, state, tab_def, mods
             base_max = base_max + bonus
         else
             local sp = read_school_stat(state.spell_power, comp.school, comp.school2) + mods.extra_sp
+            if (not is_heal) and (not is_absorb) and comp.school == SCHOOL.HOLY and opts and opts.with_jotc then
+                sp = sp + (ns.JOTC_HOLY_SP or 161)
+            end
             local bonus = sp * ((comp.coef or 0) + mods.extra_coef)
             base_min = base_min + bonus
             base_max = base_max + bonus
         end
     end
 
-    -- 2. Multiplicative modifiers (talents, forms, armor mitigation)
+    -- 2. Multiplicative modifiers (talents, forms, armor mitigation, raid target vulnerabilities)
     local comp_mul = 1.0
     if not comp.ignores_mods then
         comp_mul = is_periodic and mods.periodic_mul or mods.direct_mul
@@ -245,9 +279,14 @@ local function eval_component(class_mod, comp, spell, rank, state, tab_def, mods
         mit = 1.0 - armor_dr(eff_armor, state.level)
     end
 
-    local avg_hit = 0.5 * (base_min + base_max) * comp_mul * mit
+    local target_dmg_mul = 1.0
+    if (not is_heal) and (not is_absorb) and (not is_phys) and opts and opts.with_coe then
+        target_dmg_mul = target_dmg_mul * (ns.COE_MAGIC_DMG_MUL or 1.10)
+    end
 
-    -- 3. Attack table (2-roll for spells & physical yellow abilities vs +3 Boss)
+    local avg_hit = 0.5 * (base_min + base_max) * comp_mul * mit * target_dmg_mul
+
+    -- 3. Attack table (2-roll for spells & physical yellow abilities vs selected target level)
     local hit_chance, crit_chance, crit_mult
     local block_reduction = 0.0
 
@@ -262,7 +301,7 @@ local function eval_component(class_mod, comp, spell, rank, state, tab_def, mods
         crit_mult = 1.0 + 0.5 * (1.0 + mods.crit_bonus_mod)
     elseif is_ranged then
         local gap = state.target_defense - (state.level * 5)
-        local base_miss = (gap >= 11) and (0.05 + gap * 0.002 + (gap - 10) * 0.002) or (0.05 + gap * 0.001)
+        local base_miss = (gap >= 11) and (0.05 + gap * 0.002 + (gap - 10) * 0.002) or math_max(0.0, 0.05 + gap * 0.001)
         local miss = comp.always_hit and 0.0 or math_max(0.0, math_min(1.0, base_miss - ((state.ranged_hit or 0) + mods.ranged_hit_add)))
         hit_chance = math_max(0.0, 1.0 - miss)
         if comp.can_crit == false then
@@ -273,18 +312,19 @@ local function eval_component(class_mod, comp, spell, rank, state, tab_def, mods
         end
         crit_mult = 1.0 + 1.0 * (1.0 + mods.crit_bonus_mod)
     elseif is_melee then
-        -- Weapon/Feral attack skill vs +3 Boss (defense gap = 15)
+        -- Weapon/Feral attack skill vs target defense (gap = 0..15 across +0..+3 Boss)
         local gap = state.target_defense - (state.level * 5)
-        local base_miss = (gap >= 11) and (0.05 + gap * 0.002 + (gap - 10) * 0.002) or (0.05 + gap * 0.001)
+        local base_miss = (gap >= 11) and (0.05 + gap * 0.002 + (gap - 10) * 0.002) or math_max(0.0, 0.05 + gap * 0.001)
         local miss = comp.always_hit and 0.0 or math_max(0.0, math_min(1.0, base_miss - ((state.melee_hit or 0) + mods.phys_hit_add)))
 
         local dodge = 0.0
         local parry = 0.0
         local block = 0.0
         if (not comp.no_active_defense) and (not comp.always_hit) then
-            dodge = math_max(0.0, 0.05 + gap * 0.001 - (state.expertise or 0))
+            dodge = math_max(0.0, 0.05 + math_max(0, gap) * 0.001 - (state.expertise or 0))
             if not tab_def.behind_target then
-                parry = math_max(0.0, 0.14 - (state.expertise or 0))
+                local base_parry = (gap >= 11) and 0.14 or (0.05 + math_max(0, gap) * 0.001)
+                parry = math_max(0.0, base_parry - (state.expertise or 0))
                 if is_phys and (not comp.ignores_armor) and (not comp.is_bleed) then
                     block = 0.05
                 end
@@ -301,8 +341,10 @@ local function eval_component(class_mod, comp, spell, rank, state, tab_def, mods
         crit_mult = 1.0 + 1.0 * (1.0 + mods.crit_bonus_mod)
         block_reduction = block * (state.target_block_value or 0)
     else
-        -- Spell damage vs +3 Boss: 17% base miss, 0% floor on WoW Forever
-        local miss = comp.always_hit and 0.0 or math_max(0.0, math_min(0.99, 0.17 - ((state.spell_hit or 0) + mods.spell_hit_add)))
+        -- Spell damage vs selected target level (4%/5%/6%/17% base miss, 0% floor on WoW Forever)
+        local lvl_diff = (state.target_level or ((state.level or 60) + 3)) - (state.level or 60)
+        local base_miss = spell_base_miss(lvl_diff)
+        local miss = comp.always_hit and 0.0 or math_max(0.0, math_min(0.99, base_miss - ((state.spell_hit or 0) + mods.spell_hit_add)))
         hit_chance = 1.0 - miss
         crit_chance = (comp.can_crit == false) and 0.0
             or math_max(0.0, math_min(1.0, read_school_stat(state.spell_crit, comp.school, comp.school2) + mods.crit_add))
@@ -401,14 +443,15 @@ function Engine.Evaluate(class_mod, spell, rank, state, tab_def, aoe_targets, va
         exec_time = math_max(eff_cast, base_gcd)
     else
         local base_gcd = math_max(1.0, (spell.gcd or 1.5) + (mods.gcd_flat or 0))
-        local total_spell_haste = (state.spell_haste or 1.0) * mods.cast_haste_extra
+        local extra_haste = mods.cast_haste_extra * (state.haste_delta_mul or 1.0)
+        local total_spell_haste = (state.spell_haste or 1.0) * extra_haste
         local eff_gcd = is_mana and math_max(1.0, base_gcd / total_spell_haste) or base_gcd
 
         local eff_cast
         if live and live.cast_time ~= nil and (live.cast_time > 0 or (rank.cast_time or 0) == 0) then
             -- Live API castTime already includes base spell_haste and static cast-time talents;
-            -- only divide by extra variant haste (e.g. Nature's Grace).
-            eff_cast = live.cast_time / mods.cast_haste_extra
+            -- divide by extra variant haste (e.g. Nature's Grace) and any manual haste delta.
+            eff_cast = live.cast_time / extra_haste
         else
             local raw_cast = math_max(0, (rank.cast_time or 0) + mods.cast_flat)
             eff_cast = is_mana and (raw_cast / total_spell_haste) or raw_cast

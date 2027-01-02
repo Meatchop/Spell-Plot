@@ -110,9 +110,17 @@ ns.CLASS_TABS = {
 -- Registry populated by data/<class>.lua modules.
 ns.ClassModules = {}
 
--- WoW Forever (16001 / Camelot) Amplify Magic Rank 4 (spell ID 10170): +225 Healing Power on target.
--- (R1=45, R2=90, R3=150, R4=225; Magic Attunement +50% is baked into base values on Forever.)
+-- WoW Forever (16001 / Camelot) raid-wide target buff & debuff constants (verified on live 1.60.1 logs).
+-- Amplify Magic Rank 4 (spell ID 10170): +225 Healing Power on target.
 ns.AMPLIFY_MAGIC_HEAL_POWER = 225
+-- Sunder Armor x5 (11597: -2250) + Faerie Fire (9907: -505) = -2755 armor; Full Shred (+CoR/Expose) = 0 armor.
+ns.ARMOR_SHRED_SUNDER_FF    = 2755
+-- Curse of the Elements Rank 4 (1311680): +10% ALL magic damage taken on WoW Forever (replaces Curse of Shadow).
+ns.COE_MAGIC_DMG_MUL        = 1.10
+-- Judgement of the Crusader Rank 6 (20303): +161 Holy Spell Power taken on target.
+ns.JOTC_HOLY_SP             = 161
+-- Hunter's Mark Rank 4 (14325): +90 Ranged Attack Power against target.
+ns.HUNTERS_MARK_RAP         = 90
 
 -- Default expected overhealing percentages keyed by base spell ID.
 ns.DEFAULT_OVERHEAL = {
@@ -174,7 +182,14 @@ ns.PALETTE = {
 ns.DEFAULTS = {
     active_tab = nil, -- auto-selected per class on first run
     aoe_targets = 1,  -- encounter target count for Damage/Rage/Energy tabs
+    target_level_diff = 3, -- target level relative to player (0..3; 3 = +3 Boss)
+    target_armor_mode = "none", -- "none" | "sunder_ff" | "full" (physical/hybrid tabs)
     with_amplify_magic = false, -- Healing tab: target has Amplify Magic (+225 Healing Power)
+    target_debuffs = {          -- Raid-wide target debuffs (Damage tabs, filtered per class)
+        coe = false,
+        jotc = false,
+        hunters_mark = false,
+    },
     minimap_hide = false,
     minimap_angle = 220,
     width = 800,
@@ -195,6 +210,149 @@ ns.DEFAULTS = {
     overheal_pct = {},  -- [oh_key (numeric base_id)] = 0..99
     spell_targets = {}, -- [base_id (numeric)] = 1..max_target (AoE Healing spells)
 }
+
+-- Session-only manual stat deltas (intentionally in-memory; resets cleanly on login / /reload).
+local session_stat_deltas = {
+    heal = {},
+    damage = {},
+    rage = {},
+    energy = {},
+}
+
+-- Direct final-combat-stat deltas for hypothetical "what-if" sandbox testing.
+-- Intentionally restricted to final combat stats (never primary attributes like Int/Agi/Str/Spi).
+ns.STAT_DELTA_DEFS = {
+    heal_power = {
+        key = "heal_power",
+        label = "Healing Power",
+        short = "Heal",
+        suffix = "",
+        decimals = 0,
+        min = -5000,
+        max = 5000,
+        desc = "Adds or subtracts flat Healing Power (e.g. +150 or -50).",
+    },
+    spell_power = {
+        key = "spell_power",
+        label = "Spell Power",
+        short = "SP",
+        suffix = "",
+        decimals = 0,
+        min = -5000,
+        max = 5000,
+        desc = "Adds or subtracts Spell Power across all spell schools (e.g. +150 or -50).",
+    },
+    attack_power = {
+        key = "attack_power",
+        label = "Attack Power",
+        short = "AP",
+        suffix = "",
+        decimals = 0,
+        min = -5000,
+        max = 5000,
+        desc = "Adds or subtracts Melee, Ranged, and Feral Attack Power (e.g. +200 or -100).",
+    },
+    crit = {
+        key = "crit",
+        label = "Crit Chance",
+        short = "Crit",
+        suffix = "%",
+        decimals = 1,
+        min = -100,
+        max = 100,
+        desc = "Adds or subtracts critical strike chance percentage (e.g. +10 or -3.5).",
+    },
+    hit = {
+        key = "hit",
+        label = "Hit Chance",
+        short = "Hit",
+        suffix = "%",
+        decimals = 1,
+        min = -100,
+        max = 100,
+        desc = "Adds or subtracts hit chance percentage (e.g. +3 or -2).",
+    },
+    haste = {
+        key = "haste",
+        label = "Haste",
+        short = "Haste",
+        suffix = "%",
+        decimals = 1,
+        min = -50,
+        max = 200,
+        desc = "Multiplicative cast, GCD, and swing speed adjustment (e.g. +15 for 15% haste).",
+    },
+}
+
+-- Verified WoW Forever raid-wide target debuffs (filtered per class/tab so each tab stays compact).
+ns.TARGET_DEBUFF_DEFS = {
+    coe = {
+        key = "coe",
+        label = "Curse of Elements (+10%)",
+        short = "CoE",
+        title = "Curse of the Elements",
+        desc = "Increases all magic damage taken by the target by 10% (all non-physical schools on WoW Forever).",
+    },
+    jotc = {
+        key = "jotc",
+        label = "Judgement of Crusader (+161)",
+        short = "JotC",
+        title = "Judgement of the Crusader",
+        desc = "Adds +161 Holy Spell Power against the target (scales with each Holy spell's coefficient).",
+    },
+    hunters_mark = {
+        key = "hunters_mark",
+        label = "Hunter's Mark (+90 RAP)",
+        short = "HM",
+        title = "Hunter's Mark",
+        desc = "Increases Ranged Attack Power against the target by 90 (applies to ranged shots only).",
+    },
+}
+
+function ns.TabUsesTargetArmor(tab_id)
+    if tab_id == "rage" or tab_id == "energy" then
+        return true
+    end
+    if tab_id == "damage" then
+        local cls = ns.GetPlayerClass()
+        return (cls == "HUNTER" or cls == "SHAMAN")
+    end
+    return false
+end
+
+function ns.GetTabTargetDebuffDefs(tab_id)
+    if tab_id ~= "damage" then
+        return {}
+    end
+    local defs = ns.TARGET_DEBUFF_DEFS
+    local cls = ns.GetPlayerClass()
+    local out = { defs.coe }
+    if cls == "PRIEST" or cls == "PALADIN" then
+        out[#out + 1] = defs.jotc
+    elseif cls == "HUNTER" then
+        out[#out + 1] = defs.hunters_mark
+    end
+    return out
+end
+
+function ns.GetTabStatDeltaDefs(tab_id)
+    local defs = ns.STAT_DELTA_DEFS
+    if tab_id == "heal" then
+        return { defs.heal_power, defs.crit, defs.haste }
+    elseif tab_id == "rage" then
+        return { defs.attack_power, defs.crit, defs.hit, defs.haste }
+    elseif tab_id == "energy" then
+        return { defs.attack_power, defs.crit, defs.hit }
+    end
+    -- Damage tab varies cleanly by class archetype
+    local cls = ns.GetPlayerClass()
+    if cls == "HUNTER" then
+        return { defs.attack_power, defs.crit, defs.hit, defs.haste }
+    elseif cls == "PALADIN" or cls == "SHAMAN" then
+        return { defs.spell_power, defs.attack_power, defs.crit, defs.hit, defs.haste }
+    end
+    return { defs.spell_power, defs.crit, defs.hit, defs.haste }
+end
 
 local function copy_defaults(dst, src)
     for k, v in pairs(src) do
@@ -252,6 +410,10 @@ function ns.InitDB()
     copy_defaults(SpellPlotDB, ns.DEFAULTS)
 
     SpellPlotDB.aoe_targets = ns.ClampTargets(SpellPlotDB.aoe_targets)
+    SpellPlotDB.target_level_diff = ns.ClampTargetLevelDiff(SpellPlotDB.target_level_diff)
+    SpellPlotDB.target_armor_mode = ns.NormalizeArmorMode(SpellPlotDB.target_armor_mode)
+    -- Manual stat deltas are session-only; clear any legacy persisted table on login / reload.
+    SpellPlotDB.stat_deltas = nil
 
     local class_tabs = ns.GetClassTabs()
     local tab_valid = false
@@ -405,6 +567,288 @@ end
 function ns.SetWithAmplifyMagic(enabled)
     if not ns.db then return end
     ns.db.with_amplify_magic = enabled and true or false
+end
+
+function ns.ClampTargetLevelDiff(val)
+    if val == nil then
+        return 3
+    end
+    local n = tonumber(val)
+    if not n or n ~= n then
+        return 3
+    end
+    n = math.floor(n + 0.5)
+    if n < 0 then n = 0 end
+    if n > 3 then n = 3 end
+    return n
+end
+
+function ns.GetTargetLevelDiff()
+    return ns.ClampTargetLevelDiff(ns.db and ns.db.target_level_diff)
+end
+
+function ns.SetTargetLevelDiff(diff)
+    if not ns.db then return end
+    ns.db.target_level_diff = ns.ClampTargetLevelDiff(diff)
+end
+
+function ns.NormalizeArmorMode(mode)
+    if mode == "sunder_ff" or mode == "full" then
+        return mode
+    end
+    return "none"
+end
+
+function ns.GetTargetArmorMode()
+    return ns.NormalizeArmorMode(ns.db and ns.db.target_armor_mode)
+end
+
+function ns.SetTargetArmorMode(mode)
+    if not ns.db then return end
+    ns.db.target_armor_mode = ns.NormalizeArmorMode(mode)
+end
+
+function ns.FormatArmorModeMenu(mode, base_armor)
+    local m = ns.NormalizeArmorMode(mode)
+    local base = base_armor or 3731
+    if m == "full" then
+        return "Full Raid Shred (0 armor)"
+    elseif m == "sunder_ff" then
+        local rem = math.max(0, base - (ns.ARMOR_SHRED_SUNDER_FF or 2755))
+        return string.format("Sunder + FF (%d armor)", rem)
+    end
+    return string.format("Unshredded (%d armor)", base)
+end
+
+function ns.FormatArmorModeShort(mode)
+    local m = ns.NormalizeArmorMode(mode)
+    if m == "full" then
+        return "0 Armor"
+    elseif m == "sunder_ff" then
+        return "Sunder+FF"
+    end
+    return nil
+end
+
+function ns.GetTargetDebuff(key)
+    if not ns.db or type(ns.db.target_debuffs) ~= "table" then
+        return false
+    end
+    return ns.db.target_debuffs[key] == true
+end
+
+function ns.SetTargetDebuff(key, enabled)
+    if not ns.db or not key then return end
+    if type(ns.db.target_debuffs) ~= "table" then
+        ns.db.target_debuffs = {}
+    end
+    ns.db.target_debuffs[key] = enabled and true or false
+end
+
+function ns.FormatActiveTargetDebuffs(tab_id, armor_mode)
+    local parts = {}
+    if ns.TabUsesTargetArmor(tab_id) then
+        local am = ns.FormatArmorModeShort(armor_mode)
+        if am then
+            parts[#parts + 1] = am
+        end
+    end
+    for _, def in ipairs(ns.GetTabTargetDebuffDefs(tab_id)) do
+        if ns.GetTargetDebuff(def.key) then
+            parts[#parts + 1] = def.short
+        end
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, ", ")
+end
+
+function ns.FormatTargetLevelShort(diff, target_lvl)
+    local d = ns.ClampTargetLevelDiff(diff)
+    if d == 3 then
+        return "+3 Boss"
+    elseif d == 0 then
+        return target_lvl and string.format("+0 (Lvl %d)", target_lvl) or "+0 (Same Lvl)"
+    else
+        return target_lvl and string.format("+%d (Lvl %d)", d, target_lvl) or string.format("+%d", d)
+    end
+end
+
+function ns.FormatTargetLevelMenu(diff, player_lvl)
+    local d = ns.ClampTargetLevelDiff(diff)
+    local lvl = (player_lvl or 60) + d
+    if d == 3 then
+        return string.format("+3 Boss (Lvl %d)", lvl)
+    elseif d == 0 then
+        return string.format("Same Level (Lvl %d)", lvl)
+    elseif d == 1 then
+        return string.format("+1 Level (Lvl %d)", lvl)
+    else
+        return string.format("+%d Levels (Lvl %d)", d, lvl)
+    end
+end
+
+function ns.ClampStatDelta(key, val)
+    local def = ns.STAT_DELTA_DEFS[key]
+    if not def then return 0 end
+    local n = tonumber(val)
+    if not n or n ~= n or n == math.huge or n == -math.huge then
+        return 0
+    end
+    if def.decimals and def.decimals > 0 then
+        local mult = 10 ^ def.decimals
+        if n >= 0 then
+            n = math.floor(n * mult + 0.5) / mult
+        else
+            n = math.ceil(n * mult - 0.5) / mult
+        end
+    else
+        n = (n >= 0) and math.floor(n + 0.5) or math.ceil(n - 0.5)
+    end
+    if n < def.min then n = def.min end
+    if n > def.max then n = def.max end
+    if math.abs(n) < 1e-6 then n = 0 end
+    return n
+end
+
+function ns.FormatStatDelta(key, val)
+    local v = ns.ClampStatDelta(key, val)
+    if v == 0 then
+        return "0"
+    end
+    local def = ns.STAT_DELTA_DEFS[key]
+    local sign = (v > 0) and "+" or ""
+    if def and def.decimals and def.decimals > 0 and math.abs(v - math.floor(v + 0.5)) > 1e-6 then
+        return string.format("%s%.1f", sign, v)
+    end
+    return string.format("%s%.0f", sign, v)
+end
+
+function ns.GetStatDelta(tab_id, key)
+    local bucket = session_stat_deltas[tab_id]
+    if type(bucket) ~= "table" or bucket[key] == nil then
+        return 0
+    end
+    return ns.ClampStatDelta(key, bucket[key])
+end
+
+function ns.SetStatDelta(tab_id, key, val)
+    if not tab_id or not key then return end
+    if type(session_stat_deltas[tab_id]) ~= "table" then
+        session_stat_deltas[tab_id] = {}
+    end
+    local clamped = ns.ClampStatDelta(key, val)
+    session_stat_deltas[tab_id][key] = (clamped ~= 0) and clamped or nil
+end
+
+function ns.GetTabStatDeltas(tab_id)
+    local out = {}
+    for _, def in ipairs(ns.GetTabStatDeltaDefs(tab_id)) do
+        local v = ns.GetStatDelta(tab_id, def.key)
+        if v ~= 0 then
+            out[def.key] = v
+        end
+    end
+    return out
+end
+
+function ns.HasActiveStatDeltas(tab_id)
+    for _, def in ipairs(ns.GetTabStatDeltaDefs(tab_id)) do
+        if ns.GetStatDelta(tab_id, def.key) ~= 0 then
+            return true
+        end
+    end
+    return false
+end
+
+function ns.FormatActiveStatDeltas(tab_id)
+    local parts = {}
+    for _, def in ipairs(ns.GetTabStatDeltaDefs(tab_id)) do
+        local v = ns.GetStatDelta(tab_id, def.key)
+        if v ~= 0 then
+            parts[#parts + 1] = ns.FormatStatDelta(def.key, v) .. def.suffix .. " " .. def.short
+        end
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, ", ")
+end
+
+function ns.ResetTabStatDeltas(tab_id)
+    if not tab_id then return end
+    session_stat_deltas[tab_id] = {}
+end
+
+function ns.ResetAllStatDeltas()
+    session_stat_deltas = { heal = {}, damage = {}, rage = {}, energy = {} }
+end
+
+-- Concise WoW Forever (1.60.1) raid buff & consumable quick-reference lines per stat delta.
+function ns.GetStatBuffReferences(key, tab_id)
+    local cls = ns.GetPlayerClass()
+    if key == "heal_power" then
+        return {
+            { "Greater Cleric's Elixir", "+40" },
+            { "Brilliant Wizard Oil", "+36 (+1% Crit)" },
+            { "Brilliant Mana Oil", "+30" },
+        }, "Amplify Magic (+225) is in Target Buffs above."
+    elseif key == "spell_power" then
+        return {
+            { "Flask of Supreme Power", "+150" },
+            { "Shadow / Fire Power Elixir", "+40 (school)" },
+            { "Brilliant Wizard Oil", "+36 (+1% Crit)" },
+            { "Greater Arcane Elixir", "+35" },
+        }, nil
+    elseif key == "attack_power" then
+        return {
+            { "Battle Shout (raid-wide)", "+115 Melee" },
+            { "Blessing of Might", "+112 (+133 Imp.)" },
+            { "Trueshot Aura", "+90" },
+            { "Grizzly / Mongoose Elixir", "~+50 (+2% Crit)" },
+            { "Winterfall Firewater", "+35" },
+            { "Onyxia (dungeons/world)", "+140" },
+        }, "World buffs are suppressed inside raids on Forever."
+    elseif key == "crit" then
+        local is_phys = (tab_id == "rage" or tab_id == "energy" or (tab_id == "damage" and cls == "HUNTER"))
+        local is_hybrid = (tab_id == "damage" and (cls == "PALADIN" or cls == "SHAMAN"))
+        if is_phys then
+            return {
+                { "Leader of the Pack (raid)", "+3%" },
+                { "Flask of Natural Aggression", "+2% (in raids)" },
+                { "Mongoose / Grizzly Elixir", "+2%" },
+                { "Onyxia / Songflower", "+5% / +5% (non-raid)" },
+            }, "World buffs are suppressed inside raids on Forever."
+        elseif is_hybrid then
+            return {
+                { "Moonkin / Leader of Pack", "+3%" },
+                { "Flask of Natural Aggression", "+2% (in raids)" },
+                { "Elixir of Owl / Mongoose", "+2%" },
+                { "Onyxia (non-raid)", "+10% Sp / +5% Ph" },
+            }, "World buffs are suppressed inside raids on Forever."
+        else
+            return {
+                { "Moonkin Aura (raid-wide)", "+3%" },
+                { "Flask of Natural Aggression", "+2% (in raids)" },
+                { "Elixir of the Owl", "+2%" },
+                { "Brilliant Wizard Oil", "+1%" },
+                { "Onyxia / Songflower", "+10% / +5% (non-raid)" },
+            }, "World buffs are suppressed inside raids on Forever."
+        end
+    elseif key == "hit" then
+        return {
+            { "Forever Rating Ratio", "10 Rating = +1%" },
+            { "Spell Boss Cap (+3)", "17% total" },
+            { "Physical Boss Cap (+3)", "9% yellow" },
+        }, nil
+    elseif key == "haste" then
+        return {
+            { "Forever Rating Ratio", "10 Rating = +1%" },
+            { "Might of SW / Warchief", "+15% (non-raid)" },
+        }, "World buffs are suppressed inside raids on Forever."
+    end
+    return nil, nil
 end
 
 function ns.GetSpellNameSafe(spell_id)

@@ -35,7 +35,7 @@ local TWO_HAND_SUBCLASSES = {
 }
 
 -- Standard WoW Forever heavy-armor NPC curve by target level (1..63).
--- Fixed +3 Boss target uses target_level = player_level + 3.
+-- Default +3 Boss target uses target_level = player_level + 3.
 local NPC_ARMOR_BY_LVL = {
     20, 21, 46, 82, 126, 180, 245, 322, 412, 518,
     545, 580, 615, 650, 685, 721, 756, 791, 826, 861,
@@ -45,6 +45,11 @@ local NPC_ARMOR_BY_LVL = {
     3073, 3128, 3183, 3238, 3293, 3348, 3403, 3458, 3512, 3566,
     3622, 3677, 3731,
 }
+
+function State.GetNPCArmor(lvl)
+    local idx = math_max(1, math_min(#NPC_ARMOR_BY_LVL, math.floor((lvl or 63) + 0.5)))
+    return NPC_ARMOR_BY_LVL[idx] or 3731
+end
 
 -- Shapeshift / persistent form aura IDs on WoW Forever (checked out of combat only).
 local AURA_BEAR        = 5487
@@ -422,6 +427,7 @@ function State.GetSnapshot(force_refresh)
         ranged_crit = ranged_crit,
         expertise = expertise_val,
         spell_haste = 1.0 + 0.01 * spell_haste_rating / 10.0,
+        haste_delta_mul = 1.0,
         melee_haste = melee_haste,
         ranged_haste = ranged_haste,
 
@@ -460,10 +466,13 @@ function State.GetSnapshot(force_refresh)
         has_tigers_fury = has_tigers_fury,
         auras = watched_auras,
 
-        -- Fixed +3 Boss target
+        -- Default +3 Boss target (overridden non-destructively via State.ApplySettings)
+        target_level_diff = 3,
         target_level = target_level,
         target_defense = target_level * 5,
+        target_base_armor = target_armor,
         target_armor = target_armor,
+        target_armor_mode = "none",
         target_block_value = math.floor(target_level * 0.5),
         target_res = 0,
 
@@ -473,6 +482,113 @@ function State.GetSnapshot(force_refresh)
     }
 
     cached_snapshot = snap
+    return snap
+end
+
+-- Returns a non-destructive view of base_snap with target-level, raid target debuffs, and manual stat deltas applied.
+-- Never mutates the cached pre-combat snapshot.
+function State.ApplySettings(base_snap, tab_def, target_level_diff, deltas, target_opts)
+    if not base_snap then
+        return nil
+    end
+    local is_heal = (tab_def and tab_def.is_heal) and true or false
+    local diff = is_heal and 3 or ns.ClampTargetLevelDiff(target_level_diff)
+    local armor_mode = (not is_heal and target_opts and target_opts.armor_mode) and ns.NormalizeArmorMode(target_opts.armor_mode) or "none"
+    local with_hm = (not is_heal and target_opts and target_opts.hunters_mark == true) or false
+
+    local has_deltas = false
+    if type(deltas) == "table" then
+        for _, v in pairs(deltas) do
+            if v and v ~= 0 then
+                has_deltas = true
+                break
+            end
+        end
+    end
+
+    if diff == (base_snap.target_level_diff or 3) and armor_mode == "none" and not with_hm and not has_deltas then
+        return base_snap
+    end
+
+    local snap = {}
+    for k, v in pairs(base_snap) do
+        snap[k] = v
+    end
+
+    -- Apply configurable target level (+0 to +3 Boss) and raid armor shred
+    local tlvl = (base_snap.level or 60) + diff
+    local base_armor = State.GetNPCArmor(tlvl)
+    local eff_armor = base_armor
+    if armor_mode == "full" then
+        eff_armor = 0
+    elseif armor_mode == "sunder_ff" then
+        eff_armor = math_max(0, base_armor - (ns.ARMOR_SHRED_SUNDER_FF or 2755))
+    end
+    snap.target_level_diff = diff
+    snap.target_level = tlvl
+    snap.target_defense = tlvl * 5
+    snap.target_base_armor = base_armor
+    snap.target_armor = eff_armor
+    snap.target_armor_mode = armor_mode
+    snap.target_block_value = math.floor(tlvl * 0.5)
+
+    if has_deltas then
+        local d_heal = deltas.heal_power or 0
+        if d_heal ~= 0 then
+            snap.healing_power = math_max(0, (base_snap.healing_power or 0) + d_heal)
+        end
+
+        local d_sp = deltas.spell_power or 0
+        if d_sp ~= 0 and base_snap.spell_power then
+            local sp_copy = {}
+            for s, v in pairs(base_snap.spell_power) do
+                sp_copy[s] = math_max(0, (v or 0) + d_sp)
+            end
+            snap.spell_power = sp_copy
+        end
+
+        local d_ap = deltas.attack_power or 0
+        if d_ap ~= 0 then
+            snap.ap = math_max(0, (base_snap.ap or 0) + d_ap)
+            snap.rap = math_max(0, (base_snap.rap or 0) + d_ap)
+            snap.bear_ap = math_max(0, (base_snap.bear_ap or 0) + d_ap)
+            snap.cat_ap = math_max(0, (base_snap.cat_ap or 0) + d_ap)
+        end
+
+        local d_crit = (deltas.crit or 0) * 0.01
+        if d_crit ~= 0 then
+            if base_snap.spell_crit then
+                local sc_copy = {}
+                for s, v in pairs(base_snap.spell_crit) do
+                    sc_copy[s] = (v or 0) + d_crit
+                end
+                snap.spell_crit = sc_copy
+            end
+            snap.melee_crit = (base_snap.melee_crit or 0) + d_crit
+            snap.ranged_crit = (base_snap.ranged_crit or 0) + d_crit
+        end
+
+        local d_hit = (deltas.hit or 0) * 0.01
+        if d_hit ~= 0 then
+            snap.spell_hit = (base_snap.spell_hit or 0) + d_hit
+            snap.melee_hit = (base_snap.melee_hit or 0) + d_hit
+            snap.ranged_hit = (base_snap.ranged_hit or 0) + d_hit
+        end
+
+        local d_haste = deltas.haste or 0
+        if d_haste ~= 0 then
+            local h_mul = math_max(0.25, math_min(4.0, 1.0 + d_haste * 0.01))
+            snap.haste_delta_mul = h_mul
+            snap.melee_haste = (base_snap.melee_haste or 1.0) * h_mul
+            snap.ranged_haste = (base_snap.ranged_haste or 1.0) * h_mul
+        end
+    end
+
+    -- Raid target debuff: Hunter's Mark (+90 Ranged AP only, leaving Melee AP untouched)
+    if with_hm then
+        snap.rap = (snap.rap or 0) + (ns.HUNTERS_MARK_RAP or 90)
+    end
+
     return snap
 end
 

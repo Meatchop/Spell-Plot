@@ -838,14 +838,12 @@ Druid.variants = {
         id = "ng",
         tag = "NG",
         label = "Nature's Grace",
-        description = "+10% cast haste from Nature's Grace proc.",
+        description = "+10% spell haste (reduces cast time & GCD) from Nature's Grace proc.",
         applies_to = function(spell, state)
             if (state.talents.natures_grace or 0) <= 0 then
                 return false
             end
-            local k = spell.key
-            return k == "healing_touch" or k == "regrowth" or k == "wild_growth"
-                or k == "wrath" or k == "starfire"
+            return spell.power_type == POWER.MANA and not spell.is_channel
         end,
         apply = function(mods)
             mods.cast_haste_extra = mods.cast_haste_extra * 1.10
