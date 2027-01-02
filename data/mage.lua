@@ -26,6 +26,7 @@ Mage.talents = {
     improved_fireball     = 105795, -- -0.1s/pt cast on Fireball, Frostfire Bolt, Arcane Wrath
     ignite                = 105794, -- +8/16/24/32/40% of Fire direct crit damage as DoT
     improved_flamestrike  = 105791, -- +5/10/15% crit on Flamestrike
+    master_of_elements    = 105785, -- 10/20/30% base mana refund on Fire & Frost spell crits
     critical_mass         = 105784, -- +2/4/6% Fire spell crit
     fire_power            = 105782, -- Proc variant: +1/2/3% per Fire DoT (up to 4 stacks) on Fire & Frostfire
 
@@ -447,6 +448,11 @@ function Mage.ApplyModifiers(mods, spell, state)
         mods.crit_add = mods.crit_add + 0.02 * cm
     end
 
+    local moe = t.master_of_elements or 0
+    if moe > 0 and (FIRE_SPELLS[k] or FROST_SPELLS[k]) then
+        mods.crit_mana_refund_pct = mods.crit_mana_refund_pct + 0.10 * moe
+    end
+
     -- Frost
     local ifrost = t.improved_frostbolt or 0
     if ifrost > 0 and k == "frostbolt" then
@@ -470,20 +476,68 @@ function Mage.ApplyModifiers(mods, spell, state)
 end
 
 Mage.omitted_notes = {
-    damage = "Clearcasting, Master of Elements mana refunds, Missile Barrage, Arcane Power, Combustion, PoM, Winter's Chill / Imp. Scorch stacks.",
+    damage = "Clearcasting, Missile Barrage, Arcane Power, Combustion, PoM, Winter's Chill / Imp. Scorch stacks.",
 }
 
 function Mage.GetTabNotes(tab_id, state)
     if tab_id ~= "damage" or not state then return nil end
     local out = {}
-    if (state.talents and (state.talents.ignite or 0) > 0) then
-        out[#out + 1] = { text = string.format("Ignite (+%d%% of Fire direct crits) is included in Fire expected damage.", state.talents.ignite * 8) }
+    local t = state.talents or {}
+    if (t.ignite or 0) > 0 then
+        out[#out + 1] = { text = string.format("Ignite (+%d%% of Fire direct crits) is included in Fire expected damage.", t.ignite * 8) }
     end
-    return out
+    if (t.master_of_elements or 0) > 0 then
+        out[#out + 1] = { text = string.format("Master of Elements (%d%% base mana refunded on Fire/Frost crits) is included in effective cost.", t.master_of_elements * 10) }
+    end
+    return (#out > 0) and out or nil
 end
 
 -- High-signal conditional proc variants that flip Mage spell priority.
 Mage.variants = {
+    {
+        id = "ab_1",
+        tag = "1 Stack",
+        label = "Arcane Blast (1 Existing Stack)",
+        description = "+5% Arcane damage and 2x mana cost (+100% per stack).",
+        applies_to = function(spell) return spell.key == "arcane_blast" end,
+        apply = function(mods)
+            mods.all_dmg_mul = mods.all_dmg_mul * 1.05
+            mods.variant_cost_mul = mods.variant_cost_mul * 2.0
+        end,
+    },
+    {
+        id = "ab_2",
+        tag = "2 Stacks",
+        label = "Arcane Blast (2 Existing Stacks)",
+        description = "+10% Arcane damage and 3x mana cost (+100% per stack).",
+        applies_to = function(spell) return spell.key == "arcane_blast" end,
+        apply = function(mods)
+            mods.all_dmg_mul = mods.all_dmg_mul * 1.10
+            mods.variant_cost_mul = mods.variant_cost_mul * 3.0
+        end,
+    },
+    {
+        id = "ab_3",
+        tag = "3 Stacks",
+        label = "Arcane Blast (3 Existing Stacks)",
+        description = "+15% Arcane damage and 4x mana cost (+100% per stack).",
+        applies_to = function(spell) return spell.key == "arcane_blast" end,
+        apply = function(mods)
+            mods.all_dmg_mul = mods.all_dmg_mul * 1.15
+            mods.variant_cost_mul = mods.variant_cost_mul * 4.0
+        end,
+    },
+    {
+        id = "ab_4",
+        tag = "4 Stacks",
+        label = "Arcane Blast (4 Existing Stacks)",
+        description = "+20% Arcane damage and 5x mana cost (+100% per stack).",
+        applies_to = function(spell) return spell.key == "arcane_blast" end,
+        apply = function(mods)
+            mods.all_dmg_mul = mods.all_dmg_mul * 1.20
+            mods.variant_cost_mul = mods.variant_cost_mul * 5.0
+        end,
+    },
     {
         id = "frozen",
         tag = "Frozen",

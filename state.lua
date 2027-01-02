@@ -60,16 +60,19 @@ local AURA_TIGERS_FURY = 5217
 
 -- Temporary 0-cost or instant-cast procs that would skew live API cost/cast fallbacks if held while opening /splot.
 local SKIP_COST_AURAS = {
-    16870, -- Druid Omen of Clarity
-    12536, -- Mage Clearcasting
-    16246, -- Shaman Clearcasting
-    14751, -- Priest Inner Focus
+    16870,  -- Druid Omen of Clarity
+    12536,  -- Mage Clearcasting
+    400573, -- Mage Arcane Blast stacking cost debuff
+    16246,  -- Shaman Clearcasting
+    14751,  -- Priest Inner Focus
 }
 local SKIP_CAST_AURAS = {
-    17116, -- Druid Nature's Swiftness
-    16886, -- Druid Nature's Grace
-    16188, -- Shaman Nature's Swiftness
-    12043, -- Mage Presence of Mind
+    17116,  -- Druid Nature's Swiftness
+    16886,  -- Druid Nature's Grace
+    408255, -- Druid Eclipse (Starfire cast reduction)
+    437063, -- Paladin Infusion of Light (Holy Light cast reduction)
+    16188,  -- Shaman Nature's Swiftness
+    12043,  -- Mage Presence of Mind
 }
 
 local cached_snapshot = nil

@@ -99,10 +99,13 @@ local function collect_modifiers(class_mod, spell, state, variant)
         crit_add = 0.0,
         crit_bonus_mod = 0.0, -- fractional increase to crit bonus (e.g. 1.0 turns 1.5x -> 2.0x; 0.2 turns 2.0x -> 2.2x)
         on_crit_bonus_pct = 0.0, -- extra fraction of crit value triggered on crit (e.g. Mage Ignite 0.40, Priest Divine Aegis 0.15)
+        crit_mana_refund_pct = 0.0, -- expected fraction of base mana refunded on crit (e.g. Illumination, Master of Elements)
         cast_flat = 0.0,
+        variant_cast_flat = 0.0, -- proc-variant flat cast delta applied even when live API cast_time is present
         gcd_flat = 0.0,
         cast_haste_extra = 1.0,
         cost_mul = 1.0,
+        variant_cost_mul = 1.0, -- proc-variant cost multiplier applied after live/fallback cost (e.g. Arcane Blast stacks)
         cost_flat = 0.0,
         extra_dur = 0.0,
         extra_jumps = 0,
@@ -414,6 +417,9 @@ function Engine.Evaluate(class_mod, spell, rank, state, tab_def, aoe_targets, va
     else
         cost = math_max(0, math_floor(((rank.cost or 0) + mods.cost_flat) * mods.cost_mul + 0.5))
     end
+    if mods.variant_cost_mul and mods.variant_cost_mul ~= 1.0 then
+        cost = math_max(0, math_floor(cost * mods.variant_cost_mul + 0.5))
+    end
     if variant and variant.cost_override ~= nil then
         cost = variant.cost_override
     end
@@ -448,12 +454,19 @@ function Engine.Evaluate(class_mod, spell, rank, state, tab_def, aoe_targets, va
         local eff_gcd = is_mana and math_max(1.0, base_gcd / total_spell_haste) or base_gcd
 
         local eff_cast
+        local raw_base_cast = math_max(0, (rank.cast_time or 0) + mods.cast_flat)
         if live and live.cast_time ~= nil and (live.cast_time > 0 or (rank.cast_time or 0) == 0) then
             -- Live API castTime already includes base spell_haste and static cast-time talents;
-            -- divide by extra variant haste (e.g. Nature's Grace) and any manual haste delta.
-            eff_cast = live.cast_time / extra_haste
+            -- apply any proc-variant flat cast delta (scaled by live haste) and extra haste.
+            local live_cast = live.cast_time
+            if mods.variant_cast_flat ~= 0 then
+                local live_haste = (live_cast > 0 and raw_base_cast > 0) and (raw_base_cast / live_cast) or (state.spell_haste or 1.0)
+                if live_haste < 0.1 then live_haste = 1.0 end
+                live_cast = math_max(0, live_cast + mods.variant_cast_flat / live_haste)
+            end
+            eff_cast = live_cast / extra_haste
         else
-            local raw_cast = math_max(0, (rank.cast_time or 0) + mods.cast_flat)
+            local raw_cast = math_max(0, raw_base_cast + (mods.variant_cast_flat or 0))
             eff_cast = is_mana and (raw_cast / total_spell_haste) or raw_cast
         end
 
@@ -509,6 +522,13 @@ function Engine.Evaluate(class_mod, spell, rank, state, tab_def, aoe_targets, va
         for _, comp in ipairs(mods.extra_components) do
             process_comp(comp)
         end
+    end
+
+    -- Expected deterministic crit mana refunds (e.g., Paladin Illumination, Mage Master of Elements)
+    if cost > 0 and mods.crit_mana_refund_pct and mods.crit_mana_refund_pct > 0 and primary_crit > 0 then
+        local base_mana = (rank.cost and rank.cost > 0) and rank.cost or cost
+        local refund = base_mana * primary_hit * primary_crit * mods.crit_mana_refund_pct
+        cost = math_max(0, cost - refund)
     end
 
     local aoe_mult = (total_st > 0) and (total_n / total_st) or 1.0

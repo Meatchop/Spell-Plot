@@ -32,7 +32,7 @@ Druid.talents = {
     natures_splendor          = 104928, -- +3s Moonfire/Rejuv, +6s Regrowth, +2s Insect Swarm
     vengeance                 = 104932, -- +20%/pt Balance crit damage bonus (1.5x -> 2.0x at 5/5)
     natures_grace             = 104934, -- Proc variant: +10% cast haste for 3s
-    eclipse                   = 104935, -- +7/13/20% Wrath crit
+    eclipse                   = 104935, -- +7/13/20% Wrath crit; proc variant: -0.17/0.33/0.50s Starfire cast
 
     -- Feral
     ferocity                  = 104938, -- -1/pt cost on Maul, Swipe, Primal Bite, Claw, Rake
@@ -602,6 +602,7 @@ Druid.spells = {
 -- Talent lookup tables matching WoW Forever curves
 local MOONGLOW_COST       = { 0.08, 0.17, 0.25 }
 local ECLIPSE_WRATH_CRIT  = { 0.07, 0.13, 0.20 }
+local ECLIPSE_CAST_FLAT   = { -0.17, -0.33, -0.50 }
 local REND_AND_TEAR_PCT   = { 0.03, 0.06, 0.09, 0.12, 0.15 }
 
 local BALANCE_SPELLS = {
@@ -805,7 +806,7 @@ end
 -- Concise per-tab list of intentionally omitted procs/mechanics for the "i" transparency tooltip.
 Druid.omitted_notes = {
     heal   = "Omen of Clarity / Clearcasting, Nature's Swiftness, Swiftmend.",
-    damage = "Omen of Clarity / Clearcasting, Eclipse proc buffs.",
+    damage = "Omen of Clarity / Clearcasting.",
     rage   = "Omen of Clarity, Blood Frenzy rage refund, white-swing rage.",
     energy = "Omen of Clarity, Blood Frenzy, Ferocious Bite excess energy.",
 }
@@ -847,6 +848,24 @@ Druid.variants = {
         end,
         apply = function(mods)
             mods.cast_haste_extra = mods.cast_haste_extra * 1.10
+        end,
+    },
+    {
+        id = "eclipse",
+        tag = "Eclipse",
+        label = "Eclipse (Starfire Cast Reduction)",
+        description = "-0.17/0.33/0.50s Starfire cast time while holding an Eclipse charge.",
+        applies_to = function(spell, state)
+            if (state.talents.eclipse or 0) <= 0 then
+                return false
+            end
+            return spell.key == "starfire"
+        end,
+        apply = function(mods, _, state)
+            local ecl = (state.talents and state.talents.eclipse) or 0
+            if ecl > 0 then
+                mods.variant_cast_flat = mods.variant_cast_flat + (ECLIPSE_CAST_FLAT[ecl] or 0)
+            end
         end,
     },
     {

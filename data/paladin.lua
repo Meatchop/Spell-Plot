@@ -23,8 +23,10 @@ Paladin.auras = {
 Paladin.talents = {
     -- Holy
     healing_light        = 105333, -- +4/8/12% Holy Light, Flash of Light, Holy Shock healing
+    illumination         = 105329, -- 20/40/60/80/100% chance on HL/FoL/HS heal crit to refund 70% base mana
     purifying_power      = 105704, -- -20/40% mana cost on Hammer of Wrath, Holy Wrath, Consecration, Exorcism
     guided_by_light      = 105324, -- +4/8% hit on Holy damage spells & Holy Strike (ability-scoped, not in sheet)
+    infusion_of_light    = 110873, -- Proc variant: -0.5/1.0s Holy Light cast time for 15s after HS/FoL crit
     boundless_light      = 113631, -- Proc variant: +15/30% Holy Shock heal crit when target lacks Oath of Light
     holy_power_crit_mod  = 105321, -- +10/20/30/40/50% Holy healing crit bonus (1.5x -> 1.75x at 5/5)
 
@@ -236,16 +238,24 @@ local BENEDICTION_SPELLS = {
     consecration = true, exorcism = true,
 }
 
-local BOUNDLESS_CRIT = { 0.15, 0.30 }
+local ILLUMINATION_CHANCE = { 0.20, 0.40, 0.60, 0.80, 1.00 }
+local INFUSION_CAST_FLAT  = { -0.50, -1.00 }
+local BOUNDLESS_CRIT      = { 0.15, 0.30 }
 
 function Paladin.ApplyModifiers(mods, spell, state)
     local t = state.talents or {}
     local k = spell.key
 
     -- Holy
+    local is_single_heal = (k == "holy_light" or k == "flash_of_light" or k == "holy_shock_heal")
     local hl = t.healing_light or 0
-    if hl > 0 and (k == "holy_light" or k == "flash_of_light" or k == "holy_shock_heal") then
+    if hl > 0 and is_single_heal then
         mods.direct_mul = mods.direct_mul * (1.0 + 0.04 * hl)
+    end
+
+    local illum = t.illumination or 0
+    if illum > 0 and is_single_heal then
+        mods.crit_mana_refund_pct = mods.crit_mana_refund_pct + (ILLUMINATION_CHANCE[illum] or 0) * 0.70
     end
 
     local pp = t.purifying_power or 0
@@ -300,18 +310,43 @@ function Paladin.ApplyModifiers(mods, spell, state)
 end
 
 Paladin.omitted_notes = {
-    heal = "Illumination crit mana refunds (70% base cost), Divine Favor, Lay on Hands, Blessing of Light target buff, Seal procs.",
+    heal = "Divine Favor, Lay on Hands, Oath/Blessing of Light target buff, Seal procs.",
     damage = "Seals & Judgement (seal-dependent), Vengeance stacks, Retribution Aura, Holy Shield, Templar's Bulwark.",
 }
 
 function Paladin.GetTabNotes(tab_id, state)
-    if tab_id == "damage" and state and state.auras and state.auras.sanctity_aura then
+    if not state then return nil end
+    if tab_id == "heal" then
+        local illum = (state.talents and state.talents.illumination) or 0
+        if illum > 0 then
+            local ch = math.floor((ILLUMINATION_CHANCE[illum] or 0) * 100 + 0.5)
+            return { { text = string.format("Illumination (%d%% chance for 70%% base mana on crit) is included in HL/FoL/HS effective cost.", ch) } }
+        end
+    elseif tab_id == "damage" and state.auras and state.auras.sanctity_aura then
         return { { text = "Sanctity Aura active: +10% Holy damage." } }
     end
     return nil
 end
 
 Paladin.variants = {
+    {
+        id = "infusion_of_light",
+        tag = "Infusion",
+        label = "Infusion of Light (-0.5/1.0s Holy Light)",
+        description = "Reduces Holy Light cast time by 0.5/1.0s for 15s after a Holy Shock or Flash of Light crit.",
+        applies_to = function(spell, state)
+            if ((state.talents and state.talents.infusion_of_light) or 0) <= 0 then
+                return false
+            end
+            return spell.tab == "heal" and spell.key == "holy_light"
+        end,
+        apply = function(mods, _, state)
+            local iol = (state.talents and state.talents.infusion_of_light) or 0
+            if iol > 0 then
+                mods.variant_cast_flat = mods.variant_cast_flat + (INFUSION_CAST_FLAT[iol] or 0)
+            end
+        end,
+    },
     {
         id = "boundless_light",
         tag = "No Oath",
